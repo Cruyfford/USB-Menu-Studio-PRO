@@ -89,7 +89,7 @@ def check_tool(name,custom=""):
             info=(out+err).decode(errors="replace")
             # DVD authoring tools may return 1 for help, but must actually
             # identify themselves; a loader failure often has empty stderr.
-            if (code & 0xffffffff)<0xC0000000 and name.lower() in info.lower():  # spumux -h exits 255 on Linux builds; Windows crashes are 0xC...
+            if ((code & 0xffffffff)>>28)!=0xC and name.lower() in info.lower():  # spumux -h exits 255 (Linux) or -1 (Windows); 0xC... are Windows crashes
                 if name!="ffmpeg":return exe,notes
                 m=re.search(r"ffmpeg version\s+(?:n|v)?(\d+)\.(\d+)(?:\.(\d+))?",info,re.I)
                 version=tuple(int(x or 0) for x in m.groups()) if m else (0,0,0)
