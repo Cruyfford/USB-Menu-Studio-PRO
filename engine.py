@@ -3,6 +3,7 @@ import os, sys, shutil, subprocess, tempfile, time, json, re, math, threading
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from PIL import Image, ImageDraw
+from shapes import polygon
 
 ROOT = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 def candidates(name, custom=""):
@@ -127,14 +128,22 @@ def bounds(b,h):
         raise ValueError("Button outside canvas or too small")
     return tuple(int(v)//2*2 for v in (x*720/960,y*h/540,(x+w)*720/960,(y+ht)*h/540))
 
-def make_overlay(path,rects,h,color):
+def make_overlay(path,rects,h,color,buttons=None):
+    """2-bit highlight image. The outline follows each button's shape (scaled from the 960x540 canvas)."""
     im=Image.new("P",(720,h),0)
     rgb=tuple(bytes.fromhex(color.lstrip("#")))
     im.putpalette([0,0,0,*rgb]+[0]*762)
     im.info["transparency"]=0
     d=ImageDraw.Draw(im)
-    for x,y,x1,y1 in rects:
-        d.rectangle((x,y,x1-1,y1-1),outline=1,width=3)
+    for n,(x,y,x1,y1) in enumerate(rects):
+        b=(buttons or [{}]*len(rects))[n]
+        shape=b.get("shape","rect")
+        if shape=="rect" and float(b.get("radius",0))<4:
+            d.rectangle((x,y,x1-1,y1-1),outline=1,width=3);continue
+        sx,sy=720/960,h/540
+        pts=polygon(shape,b["x"],b["y"],b["w"],b["h"],float(b.get("radius",10)),inset=2)
+        pts=[(min(x1-1,max(x,px*sx)),min(y1-1,max(y,py*sy))) for px,py in pts]  # stay inside the DVD button area
+        d.polygon(pts,outline=1,width=3)
     im.save(path,transparency=0,bits=2)
 
 TEXT_SUBS={"ass","ssa","subrip","srt","mov_text","webvtt","text"}
@@ -269,8 +278,8 @@ def export(project, screens, out, custom="", replace=False, log=print, progress=
                         raise ValueError("Overlapping DVD buttons in menu "+str(i))
             shutil.copyfile(s["png"],wd/(p+".png"))
             make_overlay(wd/(p+"-base.png"),[],h,"#ffffff")
-            make_overlay(wd/(p+"-hi.png"),rects,h,project.get("highlight","#ffd62d"))
-            make_overlay(wd/(p+"-sel.png"),rects,h,project.get("pressed","#ff641e"))
+            make_overlay(wd/(p+"-hi.png"),rects,h,project.get("highlight","#ffd62d"),buttons)
+            make_overlay(wd/(p+"-sel.png"),rects,h,project.get("pressed","#ff641e"),buttons)
             sx=ET.Element("subpictures",format=standard.upper())
             spu=el(el(sx,"stream"),"spu",start="00:00:00.00",image=p+"-base.png",highlight=p+"-hi.png",select=p+"-sel.png",force="yes")
             for j,(x,y,x1,y1) in enumerate(rects,1):el(spu,"button",name=f"b{j}",x0=x,y0=y,x1=x1,y1=y1)

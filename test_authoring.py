@@ -20,7 +20,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,مرحبا بالعالم
 """
 
 def screens_for(png):
-    return [dict(png=str(png),buttons=[dict(x=72,y=390,w=380,h=66,action="all"),dict(x=500,y=390,w=380,h=66,action="menu:2")]),
+    return [dict(png=str(png),buttons=[dict(x=72,y=390,w=380,h=66,action="all",shape="slant",radius=10),dict(x=500,y=390,w=380,h=66,action="menu:2",shape="hexagon",radius=10)]),
             dict(png=str(png),buttons=[dict(x=72,y=390,w=380,h=66,action="episode:1"),dict(x=500,y=390,w=380,h=66,action="menu:1")])]
 
 def main():

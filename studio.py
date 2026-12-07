@@ -1,7 +1,9 @@
 import sys, os, json, copy, math, tempfile, webbrowser, urllib.parse, hashlib
 from pathlib import Path
 from PySide6.QtCore import Qt, QRectF, QUrl, QThread, Signal, QBuffer, QIODevice, QSize
-from PySide6.QtGui import QColor, QPainter, QPen, QFont, QImage, QLinearGradient, QRadialGradient, QAction, QDesktopServices
+from PySide6.QtGui import QColor, QPainter, QPen, QFont, QImage, QLinearGradient, QRadialGradient, QAction, QDesktopServices, QPainterPath, QPolygonF, QPixmap
+from PySide6.QtCore import QPointF
+import shapes as SH
 from PySide6.QtWidgets import *
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink, QMediaDevices
 from engine import ROOT, tool, export, run, check_all, probe, cancel as cancel_export, Cancelled
@@ -27,7 +29,7 @@ def button(label,x,y,w,h,action,icon=""):
 def fresh():
     return dict(title="DRAGON BALL Z",template=0,bg="#1b1227",accent="#ff903a",text="#fff4dc",style="comic",
         font="Segoe UI",fontSize=28,shadow=True,highlight="#ffd62d",pressed="#ff641e",background="",motion="",music="",intro="",
-        duration=30,format="ntsc",episodes=[],custom=[],layouts={},thumbs={},audioLang="ara",subMode="burn",subLang="ara")
+        duration=30,format="ntsc",episodes=[],custom=[],layouts={},thumbs={},shape="rect",audioLang="ara",subMode="burn",subLang="ara")
 def epages(p):return max(1,math.ceil(len(p["episodes"])/8))
 def pages(p):return 1+epages(p)+len(p["custom"])
 def ep_label(p,k):
@@ -95,6 +97,18 @@ def defaults(p,i):
 def buttons(p,i):
     return p["layouts"].setdefault(str(i),defaults(p,i))
 def color(s):return QColor(s)
+def shape_of(p,b):
+    st=b.get("style") or p["style"]
+    return "rect" if st in ("text","minimal") else (b.get("shape") or p.get("shape") or "rect")
+def shape_path(p,b,r,inset=0.0):
+    st=b.get("style") or p["style"]
+    pts=SH.polygon(shape_of(p,b),r.x(),r.y(),r.width(),r.height(),SH.style_radius(st,r.height()),inset)
+    path=QPainterPath();path.addPolygon(QPolygonF([QPointF(x,y) for x,y in pts]));path.closeSubpath();return path
+def shape_icon(name,fg="#8fb0ff"):
+    from PySide6.QtGui import QIcon
+    pm=QPixmap(44,22);pm.fill(Qt.GlobalColor.transparent);q=QPainter(pm);q.setRenderHint(QPainter.RenderHint.Antialiasing)
+    q.setPen(QPen(QColor(fg),1.5));q.setBrush(QColor(fg).darker(170))
+    pts=SH.polygon(name,2,2,40,18,5);q.drawPolygon(QPolygonF([QPointF(x,y) for x,y in pts]));q.end();return QIcon(pm)
 def rect(b):return QRectF(b["x"],b["y"],b["w"],b["h"])
 def draw_cover(q,im,r):
     if im.isNull():return
@@ -119,16 +133,16 @@ def draw(q,p,i,selected=-1,frame=None,exporting=False):
     for j,b in enumerate(buttons(p,i)):
         r=rect(b);st=b.get("style") or p["style"];a=color(p["accent"]);fg=color(p["text"])
         q.setPen(Qt.PenStyle.NoPen)
+        path=shape_path(p,b,r)
         if b.get("image"):
-            draw_cover(q,QImage(b["image"]),r);q.fillRect(QRectF(r.x(),r.bottom()-38,r.width(),38),QColor(0,0,0,175))
+            q.save();q.setClipPath(path);draw_cover(q,QImage(b["image"]),r);q.fillRect(QRectF(r.x(),r.bottom()-38,r.width(),38),QColor(0,0,0,175));q.restore()
         elif st not in ("text","minimal"):
             g=QLinearGradient(r.topLeft(),r.bottomLeft())
             if st in ("solid","comic","retro"):g.setColorAt(0,a.lighter(110));g.setColorAt(1,a.darker(110));fg=QColor("#141820")
             elif st in ("gold","metal"):g.setColorAt(0,a.lighter(150));g.setColorAt(.45,a.darker(200));g.setColorAt(1,a);q.setPen(QPen(a.lighter(135),2))
             else:
                 g.setColorAt(0,QColor(29,42,65,220));g.setColorAt(1,QColor(9,15,24,210));q.setPen(QPen(a,3 if st=="neon" else 1))
-            q.setBrush(g);radius=r.height()/2 if st=="pill" else 2 if st in ("comic","retro") else 10
-            q.drawRoundedRect(r,radius,radius)
+            q.setBrush(g);q.drawPath(path)
         elif st=="minimal":
             q.setPen(QPen(a,3));q.drawLine(r.bottomLeft(),r.bottomRight())
         text=(b.get("icon","")+" "+b["label"]).strip()
@@ -140,7 +154,7 @@ def draw(q,p,i,selected=-1,frame=None,exporting=False):
         if not exporting and j in problems(p,i):
             q.setBrush(Qt.BrushStyle.NoBrush);q.setPen(QPen(QColor("#ff4d5e"),3,Qt.PenStyle.DashLine));q.drawRect(r.adjusted(-3,-3,3,3))
         if j==selected and not exporting:
-            q.setBrush(Qt.BrushStyle.NoBrush);q.setPen(QPen(color(p["highlight"]),4));q.drawRect(r)
+            q.setBrush(Qt.BrushStyle.NoBrush);q.setPen(QPen(color(p["highlight"]),4));q.drawPath(shape_path(p,b,r,0))
 class Canvas(QWidget):
     def __init__(self,owner):
         super().__init__();self.owner=owner;self.frame=None;self.drag=None;self.setMinimumSize(280,158);self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -353,6 +367,9 @@ class Studio(QMainWindow):
         gal=QPushButton(icon("grid"),"");gal.setObjectName("IconBtn");gal.setToolTip(T("Asset library"));gal.clicked.connect(self.library)
         h=QHBoxLayout();h.setSpacing(6);h.addWidget(self.theme,1);h.addWidget(gal);f.addRow(label(T("Template")),h)
         self.style=QComboBox();self.style.addItems([T(s) for s in STYLES]);f.addRow(label(T("Button style")),self.style);self.style.currentIndexChanged.connect(lambda i:self.setp("style",STYLES[i]) if i>=0 else None)
+        self.shape=QComboBox();self.shape.setIconSize(QSize(36,18))
+        for n in SH.SHAPES:self.shape.addItem(shape_icon(n),T(SH.NAMES[n]),n)
+        f.addRow(label(T("Button shape")),self.shape);self.shape.currentIndexChanged.connect(lambda _:self.setp("shape",self.shape.currentData()))
         f=card(T("Typography"),ll)
         self.font=QFontComboBox();f.addRow(label(T("Font")),self.font);self.font.currentFontChanged.connect(lambda v:self.setp("font",v.family()))
         self.size=spin(10,64," pt");self.shadow=QCheckBox(T("Text shadow"))
@@ -412,6 +429,9 @@ class Studio(QMainWindow):
         self.icon=QComboBox();self.icon.addItems(ICONS);self.icon.currentTextChanged.connect(lambda v:self.edit("icon",v))
         self.action=QComboBox();self.action.currentIndexChanged.connect(lambda _:self.edit("action",self.action.currentData()))
         f.addRow(label(T("Action")),self.action)
+        self.shape_override=QComboBox();self.shape_override.setIconSize(QSize(36,18));self.shape_override.addItem(T("Default"),"")
+        for n in SH.SHAPES:self.shape_override.addItem(shape_icon(n),T(SH.NAMES[n]),n)
+        f.addRow(label(T("Shape")),self.shape_override);self.shape_override.currentIndexChanged.connect(lambda _:self.edit("shape",self.shape_override.currentData()))
         self.override=QComboBox();self.override.addItems([T("Default")]+[T(s) for s in STYLES]);self.override.currentIndexChanged.connect(lambda i:self.edit("style",([""]+STYLES)[i]) if i>=0 else None)
         h=QHBoxLayout();h.setSpacing(10)
         v1=QVBoxLayout();v1.setSpacing(6);v1.addWidget(label(T("Icon")));v1.addWidget(self.icon)
@@ -456,7 +476,8 @@ class Studio(QMainWindow):
         f=card(T("Log"),build_layout)
         self.log=QPlainTextEdit();self.log.setReadOnly(True);self.log.setMinimumHeight(180);self.log.setPlaceholderText("—");f.addRow(self.log);build_layout.addStretch()
         for c in self.findChildren(QComboBox):
-            c.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon);c.setMinimumContentsLength(4)
+            c.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon);c.setMinimumContentsLength(12 if c in (self.shape,self.shape_override) else 4)
+        for c in (self.shape,self.shape_override):c.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # Qt clips icon+text combos in RTL
         for e in self.findChildren(QLineEdit):e.setMinimumWidth(60)
         # ---------- status bar ----------
         self.status_pill=QLabel(T("Ready"));self.status_pill.setObjectName("Muted");self.statusBar().addPermanentWidget(self.status_pill)
@@ -582,6 +603,7 @@ class Studio(QMainWindow):
         self.font.setCurrentFont(QFont(self.p["font"]));self.size.setValue(self.p["fontSize"]);self.shadow.setChecked(self.p["shadow"]);self.duration.setValue(self.p["duration"]);self.format.setCurrentText(self.p["format"])
         for k in ("bg","accent","text","highlight","pressed"):self.controls[k].setToolTip(self.p[k].upper());self.controls[k].setStyleSheet("background:"+self.p[k])
         for k in ("background","motion","music","intro"):self.controls[k].setText(self.p[k])
+        self.shape.setCurrentIndex(max(0,self.shape.findData(self.p.get("shape","rect"))))
         self.audio_lang.setCurrentIndex(max(0,self.audio_lang.findData(self.p.get("audioLang",""))));self.sub_lang.setCurrentIndex(max(0,self.sub_lang.findData(self.p.get("subLang",""))))
         self.sub_burn.setChecked(self.p.get("subMode","burn")=="burn");self.sub_lang.setEnabled(self.sub_burn.isChecked())
         self.list.clear()
@@ -594,7 +616,7 @@ class Studio(QMainWindow):
         if b:
             self.label.setText(b["label"])
             for k in ("x","y","w","h"):self.controls[k].setValue(b[k])
-            self.icon.setCurrentText(b.get("icon",""));self.override.setCurrentIndex(([""]+STYLES).index(b.get("style","")))
+            self.icon.setCurrentText(b.get("icon",""));self.override.setCurrentIndex(([""]+STYLES).index(b.get("style","")));self.shape_override.setCurrentIndex(max(0,self.shape_override.findData(b.get("shape",""))))
             self.action.clear();self.action.addItem(T("Play all"),"all")
             for i in range(pages(self.p)):self.action.addItem(self.ui_page(i),f"menu:{i+1}")
             for i,p in enumerate(self.p["episodes"],1):self.action.addItem(Path(p).name,f"episode:{i}")
@@ -777,7 +799,9 @@ class Studio(QMainWindow):
         self.p["workdir"]=prefs().value("workdir","",type=str)
         tmp=tempfile.TemporaryDirectory();screens=[]
         for i in range(pages(self.p)):
-            p=str(Path(tmp.name)/f"menu{i}.png");self.render(i,True).save(p);screens.append(dict(png=p,buttons=copy.deepcopy(buttons(self.p,i))))
+            p=str(Path(tmp.name)/f"menu{i}.png");self.render(i,True).save(p);bs=copy.deepcopy(buttons(self.p,i))
+            for b in bs:b["shape"]=shape_of(self.p,b);b["radius"]=SH.style_radius(b.get("style") or self.p["style"],b["h"])
+            screens.append(dict(png=p,buttons=bs))
         self.log.clear();self.build.setEnabled(False);self.build.setVisible(False);self.cancel_btn.setVisible(True);self.cancel_btn.setEnabled(True);self.progress.setRange(0,0);self.status_pill.setText(T("Exporting…"));self.worker=Worker(copy.deepcopy(self.p),screens,self.out.text(),self.tools.text(),self.replace.isChecked(),tmp)
         self.worker.log.connect(self.log.appendPlainText);self.worker.step.connect(self.on_step);self.worker.done.connect(self.finished);self.worker.start()
     def on_step(self,a,b):
