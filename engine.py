@@ -180,14 +180,20 @@ def free_bytes(path):
     except OSError:return None
 def gb(n):return f"{n/1024**3:.1f} GB"
 
-def export(project, screens, out, custom="", replace=False, log=print, progress=None):
+def export(project, screens, out, custom="", replace=False, log=print, progress=None, iso=None):
+    """Author the DVD. `out` = USB folder for VIDEO_TS (or "" for none); `iso` = path of a DVD ISO image to write (or None)."""
     CANCEL.clear()
     eps=project["episodes"]
     if not 1<=len(eps)<=99 or not screens: raise ValueError("Add 1–99 episodes and at least one menu")
-    out=Path(out).resolve()
-    if not out.is_dir(): raise ValueError("Choose an existing USB folder")
-    dest=out/"VIDEO_TS"
-    if dest.exists() and not replace: raise ValueError("VIDEO_TS exists; choose another folder or enable backup")
+    if not out and not iso: raise ValueError("Choose a USB folder or an ISO file")
+    if iso:
+        iso=Path(iso).resolve()
+        if not iso.parent.is_dir(): raise ValueError("ISO folder does not exist: "+str(iso.parent))
+    if out:
+        out=Path(out).resolve()
+        if not out.is_dir(): raise ValueError("Choose an existing USB folder")
+        dest=out/"VIDEO_TS"
+        if dest.exists() and not replace: raise ValueError("VIDEO_TS exists; choose another folder or enable backup")
     tools,notes=check_all(custom)
     for note in notes:log(note)
     if len(tools)!=3:raise RuntimeError("Authoring tools failed preflight:\n"+"\n".join(notes))
@@ -253,11 +259,14 @@ def export(project, screens, out, custom="", replace=False, log=print, progress=
     estimate=int(total_seconds*6.4e6/8)
     work=project.get("workdir") or tempfile.gettempdir()
     if not Path(work).is_dir():raise ValueError("Working folder does not exist: "+work)
-    fw,fo=free_bytes(work),free_bytes(out)
+    fw,fo=free_bytes(work),(free_bytes(out) if out else None)
+    if iso:
+        fi=free_bytes(iso.parent)
+        if fi is not None and fi<estimate*1.05:raise ValueError(f"Not enough free space for the ISO in {iso.parent}: need about {gb(estimate*1.05)}, free {gb(fi)}")
     log(f"Estimated DVD size: {gb(estimate)}")
     if fw is not None and fw<estimate*2.1:raise ValueError(f"Not enough free space in working folder {work}: need about {gb(estimate*2.1)}, free {gb(fw)}")
     if fo is not None and fo<estimate*1.05:raise ValueError(f"Not enough free space on USB: need about {gb(estimate*1.05)}, free {gb(fo)}")
-    steps=len(screens)+len(eps)+(1 if project.get("intro") else 0)+2;step=[0]
+    steps=len(screens)+len(eps)+(1 if project.get("intro") else 0)+1+(1 if out else 0)+(1 if iso else 0);step=[0]
     def advance(label):
         step[0]+=1;log(label)
         if progress:progress(step[0],steps)
@@ -329,6 +338,15 @@ def export(project, screens, out, custom="", replace=False, log=print, progress=
             raise
         src=wd/"dvd"/"VIDEO_TS"
         if not (src/"VIDEO_TS.IFO").is_file(): raise RuntimeError("DVD authoring did not produce IFO")
+        if iso:
+            advance("Creating DVD ISO image")
+            from dvdiso import build_iso, disc_fit
+            try:size=build_iso(src,iso,project.get("title","DVD_VIDEO"),cancel=CANCEL.is_set)
+            except InterruptedError:raise Cancelled("Cancelled")
+            fit=disc_fit(size)
+            log(f"ISO: {iso} ({gb(size)}) - "+(f"fits a {fit} disc" if fit else "too large for a DVD disc (over 8.5 GB)"))
+        if not out:
+            log("Finished: "+str(iso));return
         advance("Copying to USB")
         if CANCEL.is_set():raise Cancelled("Cancelled")
         stage=out/(".USBStudio-"+str(time.time_ns()))

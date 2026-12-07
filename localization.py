@@ -198,7 +198,18 @@ AR = {
   "Star": "نجمة",
   "Shield": "درع",
   "Speech bubble": "فقاعة كلام",
-  "Tag": "بطاقة"
+  "Tag": "بطاقة",
+  "Output": "الإخراج",
+  "USB flash drive (VIDEO_TS folder)": "فلاش USB (مجلد VIDEO_TS)",
+  "DVD ISO image (to burn on a disc)": "صورة ISO لقرص DVD (للحرق على قرص)",
+  "Both: USB + ISO": "الاثنين معاً: فلاش وصورة قرص",
+  "ISO file": "ملف ISO",
+  "DVD ISO image created:": "تم إنشاء صورة ISO للقرص:",
+  "Burn it to a blank DVD and the menu opens automatically when the disc is inserted.": "احرقها على قرص DVD فارغ وستظهر القائمة تلقائياً عند إدخال القرص.",
+  "Burn to DVD…": "حرق على قرص DVD…",
+  "Open folder": "فتح المجلد",
+  "CREATE DVD ISO": "إنشاء صورة ISO للقرص",
+  "CREATE ON USB + ISO": "إنشاء على الفلاش وصورة القرص"
 }
 
 def prefs():

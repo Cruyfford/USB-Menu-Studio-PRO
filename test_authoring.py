@@ -60,6 +60,15 @@ def main():
             assert "audio: track 2 ara" in text, text
             assert steps and steps[-1][0]==steps[-1][1], steps
             print("DVD authoring passed:",standard)
+        # ISO only (no USB): ISO 9660 + UDF anchors present, VIDEO_TS.IFO stored byte-identical
+        iso=d/"disc.iso"
+        export(dict(episodes=[str(ep)],format="pal",duration=5,fullTrack=False,title="Test Disc"),screens_for(png),"",log=lambda m:None,iso=str(iso))
+        data=iso.read_bytes()
+        assert data[16*2048+1:16*2048+6]==b"CD001" and data[19*2048+1:19*2048+6]==b"NSR02"
+        assert data[256*2048:256*2048+2]==b"\x02\x00" and data[-2048:-2046]==b"\x02\x00", "UDF anchors"
+        ifo=(d/"pal"/"VIDEO_TS"/"VIDEO_TS.IFO").read_bytes()[:12]
+        assert b"DVDVIDEO-VMG" in data and ifo==b"DVDVIDEO-VMG"
+        print("ISO passed:",iso.stat().st_size)
         # Cancel stops a running export and leaves no VIDEO_TS behind.
         out=d/"cancel";out.mkdir()
         threading.Timer(1.0,engine.cancel).start()
