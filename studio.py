@@ -5,6 +5,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QFont, QImage, QLinearGradient
 from PySide6.QtWidgets import *
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
 from engine import ROOT, tool, export, run
+from localization import T, lang, prefs, flag
 
 THEMES=[
 ("Anime Action","#1b1227","#ff903a","comic","bottom"),("Royal Fantasy","#101b38","#e4b75a","gold","ring"),
@@ -141,10 +142,10 @@ class Worker(QThread):
 class Studio(QMainWindow):
     def __init__(self):
         super().__init__();self.p=fresh();self.page=0;self.selected=0;self.preview=False;self.loading=False;self.worker=None
-        self.setWindowTitle("USB MENU STUDIO PRO  •  CRUYFFORD");self.resize(1450,850)
+        self.setWindowTitle("USB MENU STUDIO PRO 3.1  •  CRUYFFORD");self.setLayoutDirection(Qt.LayoutDirection.RightToLeft if lang()=="ar" else Qt.LayoutDirection.LeftToRight);self.resize(1450,850)
         self.setStyleSheet("QWidget{background:#101827;color:#edf3ff;font:13px 'Segoe UI'} QGroupBox{border:1px solid #33465f;border-radius:8px;margin-top:12px;padding:10px} QGroupBox::title{subcontrol-origin:margin;left:10px;color:#9cbcff} QPushButton,QComboBox,QLineEdit,QSpinBox,QListWidget,QPlainTextEdit{background:#1d2b40;border:1px solid #40536c;border-radius:6px;padding:7px} QPushButton:hover{background:#355b9f} QPushButton:pressed{background:#24477c} QToolBar{spacing:8px;background:#17243a;padding:8px} QLabel{background:transparent}")
-        bar=self.addToolBar("Project");bar.setMovable(False)
-        for label,fn in [("New",self.new),("Open project",self.open),("Save project",self.save),("Asset library",self.library),("Find online",self.online),("Import media URL",self.import_url),("Preview remote",self.toggle_preview),("Save menu PNG",self.save_png)]:
+        bar=self.addToolBar(T("Project"));bar.setMovable(False)
+        for label,fn in [(T("New"),self.new),(T("Open project"),self.open),(T("Save project"),self.save),(T("Asset library"),self.library),(T("Find online"),self.online),(T("Import media URL"),self.import_url),(T("Preview remote"),self.toggle_preview),(T("Save menu PNG"),self.save_png),(T("Settings"),self.settings)]:
             a=QAction(label,self);a.triggered.connect(fn);bar.addAction(a)
         splitter=QSplitter();self.setCentralWidget(splitter)
         left=QWidget();ll=QVBoxLayout(left);right=QWidget();rl=QVBoxLayout(right);middle=QWidget();ml=QVBoxLayout(middle)
@@ -154,48 +155,92 @@ class Studio(QMainWindow):
         self.controls={}
         def group(title,layout):
             g=QGroupBox(title);f=QFormLayout(g);layout.addWidget(g);return f
-        f=group("01 / MEDIA & THEME",ll)
-        self.title=QLineEdit();f.addRow("Disc title",self.title);self.title.textChanged.connect(lambda v:self.setp("title",v))
-        self.theme=QComboBox();self.theme.addItems([x[0] for x in THEMES]);f.addRow("Template",self.theme);self.theme.currentIndexChanged.connect(self.apply_theme)
-        self.style=QComboBox();self.style.addItems(STYLES);f.addRow("Button style",self.style);self.style.currentTextChanged.connect(lambda v:self.setp("style",v))
-        self.font=QFontComboBox();f.addRow("Font",self.font);self.font.currentFontChanged.connect(lambda v:self.setp("font",v.family()))
-        self.size=QSpinBox();self.size.setRange(10,64);f.addRow("Font size",self.size);self.size.valueChanged.connect(lambda v:self.setp("fontSize",v))
-        self.shadow=QCheckBox("Text shadow");f.addRow(self.shadow);self.shadow.toggled.connect(lambda v:self.setp("shadow",v))
-        for key,label in [("bg","Background"),("accent","Accent"),("text","Text"),("highlight","Highlight"),("pressed","Pressed")]:
+        f=group(T("01 / MEDIA & THEME"),ll)
+        self.title=QLineEdit();f.addRow(T("Disc title"),self.title);self.title.textChanged.connect(lambda v:self.setp("title",v))
+        self.theme=QComboBox();self.theme.addItems([T(x[0]) for x in THEMES]);f.addRow(T("Template"),self.theme);self.theme.currentIndexChanged.connect(self.apply_theme)
+        self.style=QComboBox();self.style.addItems([T(st) for st in STYLES]);f.addRow(T("Button style"),self.style);self.style.currentIndexChanged.connect(lambda i:self.setp("style",STYLES[i]) if i>=0 else None)
+        self.font=QFontComboBox();f.addRow(T("Font"),self.font);self.font.currentFontChanged.connect(lambda v:self.setp("font",v.family()))
+        self.size=QSpinBox();self.size.setRange(10,64);f.addRow(T("Font size"),self.size);self.size.valueChanged.connect(lambda v:self.setp("fontSize",v))
+        self.shadow=QCheckBox(T("Text shadow"));f.addRow(self.shadow);self.shadow.toggled.connect(lambda v:self.setp("shadow",v))
+        for key,label in [("bg",T("Background")),("accent",T("Accent")),("text",T("Text")),("highlight",T("Highlight")),("pressed",T("Pressed"))]:
             b=QPushButton();f.addRow(label,b);self.controls[key]=b;b.clicked.connect(lambda _,k=key:self.pick_color(k))
-        for key,label,pattern in [("background","Image","Images (*.png *.jpg *.jpeg *.webp)"),("motion","Motion MP4 / GIF","Video (*.mp4 *.gif *.mov *.mkv *.webm)"),("music","Menu music","Audio (*.mp3 *.wav *.aac *.m4a *.ogg)"),("intro","Intro video","Video (*.mp4 *.mkv *.mov)")]:
+        for key,label,pattern in [("background",T("Image"),"Images (*.png *.jpg *.jpeg *.webp)"),("motion",T("Motion MP4 / GIF"),"Video (*.mp4 *.gif *.mov *.mkv *.webm)"),("music",T("Menu music"),"Audio (*.mp3 *.wav *.aac *.m4a *.ogg)"),("intro",T("Intro video"),"Video (*.mp4 *.mkv *.mov)")]:
             line=QLineEdit();line.setReadOnly(True);b=QPushButton("…");c=QPushButton("×");h=QHBoxLayout();h.addWidget(line);h.addWidget(b);h.addWidget(c);f.addRow(label,h);self.controls[key]=line
             b.clicked.connect(lambda _,k=key,pat=pattern:self.pick_media(k,pat));c.clicked.connect(lambda _,k=key:self.media(k,""))
-        self.duration=QSpinBox();self.duration.setRange(5,120);f.addRow("Loop seconds",self.duration);self.duration.valueChanged.connect(lambda v:self.setp("duration",v))
-        self.format=QComboBox();self.format.addItems(["ntsc","pal"]);f.addRow("DVD format",self.format);self.format.currentTextChanged.connect(lambda v:self.setp("format",v))
-        music=QPushButton("Play / pause music");f.addRow(music);music.clicked.connect(self.music_toggle)
-        ep=group("02 / EPISODES",ll);self.list=QListWidget();ep.addRow(self.list)
-        for label,fn in [("Add videos",self.add_episodes),("Remove selected",self.remove_episode),("Move up",lambda:self.move_episode(-1)),("Move down",lambda:self.move_episode(1)),("Generate thumbnails",self.thumbnails)]:
+        self.duration=QSpinBox();self.duration.setRange(5,600);f.addRow(T("Loop seconds"),self.duration);self.duration.valueChanged.connect(lambda v:self.setp("duration",v))
+        self.format=QComboBox();self.format.addItems(["ntsc","pal"]);f.addRow(T("DVD format"),self.format);self.format.currentTextChanged.connect(lambda v:self.setp("format",v))
+        music=QPushButton(T("Play / pause music"));f.addRow(music);music.clicked.connect(self.music_toggle)
+        ep=group(T("02 / EPISODES"),ll);self.list=QListWidget();ep.addRow(self.list)
+        for label,fn in [(T("Add videos"),self.add_episodes),(T("Remove selected"),self.remove_episode),(T("Move up"),lambda:self.move_episode(-1)),(T("Move down"),lambda:self.move_episode(1)),(T("Generate thumbnails"),self.thumbnails)]:
             b=QPushButton(label);b.clicked.connect(fn);ep.addRow(b)
         ll.addStretch()
         h=QHBoxLayout();ml.addLayout(h);self.pagebox=QComboBox();h.addWidget(self.pagebox,1);self.pagebox.currentIndexChanged.connect(self.switch)
-        for label,fn in [("+ Custom menu",self.add_page),("Delete custom menu",self.delete_page),("Reset layout",self.reset_page)]:
+        for label,fn in [(T("+ Custom menu"),self.add_page),(T("Delete custom menu"),self.delete_page),(T("Reset layout"),self.reset_page)]:
             b=QPushButton(label);b.clicked.connect(fn);h.addWidget(b)
         self.canvas=Canvas(self);ml.addWidget(self.canvas,1)
-        build=group("04 / BUILD TO USB",ml)
-        self.out=QLineEdit();b=QPushButton("Browse");h=QHBoxLayout();h.addWidget(self.out);h.addWidget(b);build.addRow("USB folder",h);b.clicked.connect(lambda:self.choose_folder(self.out))
-        self.tools=QLineEdit();b=QPushButton("Browse");c=QPushButton("Check");h=QHBoxLayout();h.addWidget(self.tools);h.addWidget(b);h.addWidget(c);build.addRow("Tools folder",h);b.clicked.connect(lambda:self.choose_folder(self.tools));c.clicked.connect(self.check_tools)
-        self.replace=QCheckBox("Back up existing VIDEO_TS");build.addRow(self.replace)
-        self.build=QPushButton("CREATE DVD MENU ON USB");self.build.setStyleSheet("background:#3366cc;font-weight:bold;padding:12px");self.build.clicked.connect(self.start_export);build.addRow(self.build)
+        build=group(T("04 / BUILD TO USB"),ml)
+        self.out=QLineEdit();b=QPushButton(T("Browse"));h=QHBoxLayout();h.addWidget(self.out);h.addWidget(b);build.addRow(T("USB folder"),h);b.clicked.connect(lambda:self.choose_folder(self.out))
+        self.tools=QLineEdit();b=QPushButton(T("Browse"));c=QPushButton(T("Check"));h=QHBoxLayout();h.addWidget(self.tools);h.addWidget(b);h.addWidget(c);build.addRow(T("Tools folder"),h);b.clicked.connect(lambda:self.choose_folder(self.tools));c.clicked.connect(self.check_tools)
+        self.replace=QCheckBox(T("Back up existing VIDEO_TS"));build.addRow(self.replace)
+        self.build=QPushButton(T("CREATE DVD MENU ON USB"));self.build.setStyleSheet("background:#3366cc;font-weight:bold;padding:12px");self.build.clicked.connect(self.start_export);build.addRow(self.build)
         self.log=QPlainTextEdit();self.log.setReadOnly(True);self.log.setMaximumHeight(100);build.addRow(self.log)
-        f=group("03 / BUTTON PROPERTIES",rl)
-        self.label=QLineEdit();f.addRow("Text",self.label);self.label.textChanged.connect(lambda v:self.edit("label",v))
+        f=group(T("03 / BUTTON PROPERTIES"),rl)
+        self.label=QLineEdit();f.addRow(T("Text"),self.label);self.label.textChanged.connect(lambda v:self.edit("label",v))
         for k,maxv in [("x",960),("y",540),("w",960),("h",540)]:
             s=QSpinBox();s.setRange(20 if k in ("w","h") else 0,maxv);f.addRow(k.upper(),s);self.controls[k]=s;s.valueChanged.connect(lambda v,key=k:self.edit(key,v))
-        self.action=QComboBox();f.addRow("Action",self.action);self.action.currentIndexChanged.connect(lambda _:self.edit("action",self.action.currentData()))
-        self.icon=QComboBox();self.icon.addItems(ICONS);f.addRow("Icon",self.icon);self.icon.currentTextChanged.connect(lambda v:self.edit("icon",v))
-        self.override=QComboBox();self.override.addItems([""]+STYLES);f.addRow("Design override",self.override);self.override.currentTextChanged.connect(lambda v:self.edit("style",v))
-        for label,fn in [("Choose button PNG",self.button_image),("Clear button PNG",lambda:self.edit("image","")),("+ Add button",self.add_button),("Delete button",self.delete_button)]:
+        self.action=QComboBox();f.addRow(T("Action"),self.action);self.action.currentIndexChanged.connect(lambda _:self.edit("action",self.action.currentData()))
+        self.icon=QComboBox();self.icon.addItems(ICONS);f.addRow(T("Icon"),self.icon);self.icon.currentTextChanged.connect(lambda v:self.edit("icon",v))
+        self.override=QComboBox();self.override.addItems([""]+[T(st) for st in STYLES]);f.addRow(T("Design override"),self.override);self.override.currentIndexChanged.connect(lambda i:self.edit("style",([""]+STYLES)[i]) if i>=0 else None)
+        for label,fn in [(T("Choose button PNG"),self.button_image),(T("Clear button PNG"),lambda:self.edit("image","")),(T("+ Add button"),self.add_button),(T("Delete button"),self.delete_button)]:
             b=QPushButton(label);f.addRow(b);b.clicked.connect(fn)
-        rl.addWidget(QLabel("Drag buttons on the canvas.\nUse arrow keys + Enter in preview.\nDVD export is standard definition."));rl.addStretch()
+        rl.addWidget(QLabel(T("Drag buttons on the canvas.\nUse arrow keys + Enter in preview.\nDVD export is standard definition.")));rl.addStretch()
         self.video=QMediaPlayer(self);self.sink=QVideoSink(self);self.video.setVideoSink(self.sink);self.video.setLoops(QMediaPlayer.Loops.Infinite);self.sink.videoFrameChanged.connect(self.frame)
         self.audio=QMediaPlayer(self);self.audioout=QAudioOutput(self);self.audio.setAudioOutput(self.audioout);self.audio.setLoops(QMediaPlayer.Loops.Infinite)
+        self.audioout.setVolume(prefs().value("volume",80,type=int)/100)
+        self.audio.setLoops(QMediaPlayer.Loops.Infinite if flag("repeat") else 1)
+        self.audio.mediaStatusChanged.connect(self.audio_status)
+        self.audio.errorOccurred.connect(lambda e,msg:self.statusBar().showMessage(T("Music playback error")+": "+msg,8000))
+        self.audio_wanted=False
+        self.p["format"]=prefs().value("format","ntsc",type=str)
+        self.p["fullTrack"]=flag("fullTrack")
+        self.p["videoAudio"]=flag("videoAudio")
+        self.out.setText(prefs().value("output","",type=str));self.tools.setText(prefs().value("tools","",type=str))
         self.sync()
+    def ui_page(self,i):
+        n=max(1,math.ceil(len(self.p["episodes"])/8))
+        return T("Main menu") if i==0 else T("Episodes")+" "+str(i) if i<=n else page_name(self.p,i)
+    def settings(self):
+        if self.worker and self.worker.isRunning():return
+        d=QDialog(self);d.setWindowTitle(T("Settings"));d.resize(500,400);f=QFormLayout(d)
+        language=QComboBox();language.addItem("العربية","ar");language.addItem("English","en");language.setCurrentIndex(language.findData(lang()));f.addRow(T("Language"),language)
+        volume=QSpinBox();volume.setRange(0,100);volume.setSuffix("%");volume.setValue(prefs().value("volume",80,type=int));f.addRow(T("Preview volume"),volume)
+        repeat=QCheckBox(T("Repeat music"));repeat.setChecked(flag("repeat"));f.addRow(repeat)
+        auto=QCheckBox(T("Auto-play music"));auto.setChecked(flag("autoplay"));f.addRow(auto)
+        full=QCheckBox(T("Full track in DVD menu"));full.setChecked(self.p.get("fullTrack",True));f.addRow(full)
+        va=QCheckBox(T("Use video audio if no music"));va.setChecked(self.p.get("videoAudio",True));f.addRow(va)
+        fmt=QComboBox();fmt.addItems(["ntsc","pal"]);fmt.setCurrentText(prefs().value("format","ntsc",type=str));f.addRow(T("Default DVD format"),fmt)
+        fields={}
+        for key,title,initial in [("output","Default output folder",self.out.text()),("tools","Tools folder",self.tools.text())]:
+            field=QLineEdit(initial);b=QPushButton(T("Browse"));h=QHBoxLayout();h.addWidget(field);h.addWidget(b);b.clicked.connect(lambda _,v=field:self.choose_folder(v));f.addRow(T(title),h);fields[key]=field
+        h=QHBoxLayout();save=QPushButton(T("Save settings"));cancel=QPushButton(T("Cancel"));h.addWidget(save);h.addWidget(cancel);f.addRow(h);save.clicked.connect(d.accept);cancel.clicked.connect(d.reject)
+        if not d.exec():return
+        old=lang();q=prefs()
+        for k,v in {"language":language.currentData(),"volume":volume.value(),"repeat":repeat.isChecked(),"autoplay":auto.isChecked(),"fullTrack":full.isChecked(),"videoAudio":va.isChecked(),"format":fmt.currentText(),"output":fields["output"].text(),"tools":fields["tools"].text()}.items():q.setValue(k,v)
+        q.sync();self.p["fullTrack"]=full.isChecked();self.p["videoAudio"]=va.isChecked()
+        if old!=lang():
+            w=Studio();w.p=copy.deepcopy(self.p);w.page=self.page;w.selected=self.selected;w.sync();w.show();QApplication.instance().studio=w
+            w.media("motion",w.p["motion"]);w.media("music",w.p["music"]);self.audio_wanted=False;self.audio.stop();self.video.stop();self.close()
+        else:
+            self.audioout.setVolume(volume.value()/100);self.audio.setLoops(QMediaPlayer.Loops.Infinite if repeat.isChecked() else 1)
+            self.out.setText(fields["output"].text());self.tools.setText(fields["tools"].text());self.refresh_audio()
+    def audio_status(self,status):
+        if status==QMediaPlayer.MediaStatus.EndOfMedia and self.audio_wanted and flag("repeat"):
+            self.audio.setPosition(0);self.audio.play()
+    def refresh_audio(self):
+        path=self.p["music"] or (self.p["motion"] if self.p.get("videoAudio",True) else "")
+        self.audio_wanted=False;self.audio.stop();self.audio.setSource(QUrl.fromLocalFile(path) if path else QUrl())
+        self.audio.setLoops(QMediaPlayer.Loops.Infinite if flag("repeat") else 1)
+        if path and flag("autoplay"):self.audio_wanted=True;self.audio.play()
     def bs(self):return buttons(self.p,self.page)
     def current(self):return self.bs()[self.selected] if 0<=self.selected<len(self.bs()) else None
     def setp(self,k,v):
@@ -216,28 +261,28 @@ class Studio(QMainWindow):
         if k=="motion":
             self.video.stop();self.canvas.frame=None;self.video.setSource(QUrl.fromLocalFile(p) if p else QUrl())
             if p:self.video.play()
-        if k=="music":self.audio.stop();self.audio.setSource(QUrl.fromLocalFile(p) if p else QUrl())
+        if k in ("motion","music"):self.refresh_audio()
     def frame(self,f):
         if self.p["motion"] and f.isValid():self.canvas.frame=f.toImage();self.canvas.update()
     def music_toggle(self):
-        if self.audio.playbackState()==QMediaPlayer.PlaybackState.PlayingState:self.audio.pause()
-        else:self.audio.play()
+        if self.audio.playbackState()==QMediaPlayer.PlaybackState.PlayingState:self.audio_wanted=False;self.audio.pause()
+        else:self.audio_wanted=True;self.audio.play()
     def sync(self):
-        self.loading=True;self.title.setText(self.p["title"]);self.theme.setCurrentIndex(self.p["template"]);self.style.setCurrentText(self.p["style"])
+        self.loading=True;self.title.setText(self.p["title"]);self.theme.setCurrentIndex(self.p["template"]);self.style.setCurrentIndex(STYLES.index(self.p["style"]))
         self.font.setCurrentFont(QFont(self.p["font"]));self.size.setValue(self.p["fontSize"]);self.shadow.setChecked(self.p["shadow"]);self.duration.setValue(self.p["duration"]);self.format.setCurrentText(self.p["format"])
         for k in ("bg","accent","text","highlight","pressed"):self.controls[k].setText(self.p[k]);self.controls[k].setStyleSheet("background:"+self.p[k]+";color:#808080")
         for k in ("background","motion","music","intro"):self.controls[k].setText(self.p[k])
         self.list.clear();self.list.addItems([Path(p).name for p in self.p["episodes"]])
-        self.page=min(self.page,pages(self.p)-1);self.pagebox.clear();self.pagebox.addItems([page_name(self.p,i) for i in range(pages(self.p))]);self.pagebox.setCurrentIndex(self.page)
+        self.page=min(self.page,pages(self.p)-1);self.pagebox.clear();self.pagebox.addItems([self.ui_page(i) for i in range(pages(self.p))]);self.pagebox.setCurrentIndex(self.page)
         self.loading=False;self.props();self.canvas.update()
     def props(self):
         b=self.current();self.loading=True
         if b:
             self.label.setText(b["label"])
             for k in ("x","y","w","h"):self.controls[k].setValue(b[k])
-            self.icon.setCurrentText(b.get("icon",""));self.override.setCurrentText(b.get("style",""))
-            self.action.clear();self.action.addItem("Play all","all")
-            for i in range(pages(self.p)):self.action.addItem(page_name(self.p,i),f"menu:{i+1}")
+            self.icon.setCurrentText(b.get("icon",""));self.override.setCurrentIndex(([""]+STYLES).index(b.get("style","")))
+            self.action.clear();self.action.addItem(T("Play all"),"all")
+            for i in range(pages(self.p)):self.action.addItem(self.ui_page(i),f"menu:{i+1}")
             for i,p in enumerate(self.p["episodes"],1):self.action.addItem(Path(p).name,f"episode:{i}")
             self.action.setCurrentIndex(self.action.findData(b["action"]))
         self.loading=False
@@ -245,7 +290,7 @@ class Studio(QMainWindow):
         if self.loading or i<0:return
         self.page=i;self.selected=0;self.props();self.canvas.update()
     def toggle_preview(self):
-        self.preview=not self.preview;self.canvas.setFocus();self.statusBar().showMessage("Remote preview ON" if self.preview else "Edit mode",3000)
+        self.preview=not self.preview;self.canvas.setFocus();self.statusBar().showMessage(T("Remote preview ON") if self.preview else T("Edit mode"),3000)
     def activate(self):
         b=self.current()
         if not b:return
@@ -253,7 +298,7 @@ class Studio(QMainWindow):
         if a.startswith("menu:"):self.pagebox.setCurrentIndex(int(a[5:])-1)
         elif a.startswith("episode:") or a=="all":self.statusBar().showMessage("Playback action: "+a,3000)
     def add_episodes(self):
-        p,_=QFileDialog.getOpenFileNames(self,"Add episodes","","Video (*.mp4 *.mkv *.avi *.mov *.mpeg *.mpg *.vob *.webm *.ts);;All files (*)")
+        p,_=QFileDialog.getOpenFileNames(self,T("Add episodes"),"","Video (*.mp4 *.mkv *.avi *.mov *.mpeg *.mpg *.vob *.webm *.ts);;All files (*)")
         if p:self.p["episodes"]=(self.p["episodes"]+p)[:99];self.reset_episodes()
     def reset_episodes(self):
         self.p["layouts"]={};self.page=0;self.selected=0;self.sync()
@@ -265,13 +310,13 @@ class Studio(QMainWindow):
         if i>=0 and 0<=j<len(self.p["episodes"]):
             a=self.p["episodes"];a[i],a[j]=a[j],a[i];self.reset_episodes();self.list.setCurrentRow(j)
     def add_page(self):
-        name,ok=QInputDialog.getText(self,"Custom menu","Menu name")
+        name,ok=QInputDialog.getText(self,T("Custom menu"),T("Menu name"))
         if ok and name:self.p["custom"].append(name);self.p["layouts"].pop("0",None);self.page=pages(self.p)-1;self.selected=0;self.sync()
     def delete_page(self):
         n=1+max(1,math.ceil(len(self.p["episodes"])/8))
         if self.page<n:
-            QMessageBox.information(self,"Delete menu","Only custom menus can be deleted.");return
-        if QMessageBox.question(self,"Delete menu","Delete this custom menu and reset menu links?")!=QMessageBox.StandardButton.Yes:return
+            QMessageBox.information(self,T("Delete menu"),T("Only custom menus can be deleted."));return
+        if QMessageBox.question(self,T("Delete menu"),T("Delete this custom menu and reset menu links?"))!=QMessageBox.StandardButton.Yes:return
         self.p["custom"].pop(self.page-n);self.p["layouts"]={};self.page=0;self.selected=0;self.sync()
     def reset_page(self):self.p["layouts"].pop(str(self.page),None);self.selected=0;self.props();self.canvas.update()
     def add_button(self):
@@ -280,46 +325,46 @@ class Studio(QMainWindow):
     def delete_button(self):
         if self.current() is not None:self.bs().pop(self.selected);self.selected=max(0,self.selected-1);self.props();self.canvas.update()
     def button_image(self):
-        p,_=QFileDialog.getOpenFileName(self,"Button PNG","","Images (*.png *.jpg *.jpeg *.webp)")
+        p,_=QFileDialog.getOpenFileName(self,T("Button PNG"),"","Images (*.png *.jpg *.jpeg *.webp)")
         if p:self.edit("image",p)
     def new(self):
-        self.p=fresh();self.page=0;self.selected=0;self.media("motion","");self.media("music","");self.sync()
+        self.p=fresh();self.p.update(format=prefs().value("format","ntsc",type=str),fullTrack=flag("fullTrack"),videoAudio=flag("videoAudio"));self.page=0;self.selected=0;self.media("motion","");self.media("music","");self.sync()
     def open(self):
-        path,_=QFileDialog.getOpenFileName(self,"Open project","","Project (*.json)")
+        path,_=QFileDialog.getOpenFileName(self,T("Open project"),"","Project (*.json)")
         if path:
             try:
                 p=fresh();p.update(json.loads(Path(path).read_text(encoding="utf-8")));self.p=p;self.page=0;self.selected=0;self.sync();self.media("motion",p["motion"]);self.media("music",p["music"])
-            except Exception as e:QMessageBox.warning(self,"Open",str(e))
+            except Exception as e:QMessageBox.warning(self,T("Open"),str(e))
     def save(self):
-        path,_=QFileDialog.getSaveFileName(self,"Save project","USBMenuStudio.project.json","Project (*.json)")
+        path,_=QFileDialog.getSaveFileName(self,T("Save project"),"USBMenuStudio.project.json","Project (*.json)")
         if path:Path(path).write_text(json.dumps(self.p,ensure_ascii=False,indent=2),encoding="utf-8")
     def render(self,i,transparent=False):
         im=QImage(960,540,QImage.Format.Format_ARGB32);im.fill(Qt.GlobalColor.transparent);q=QPainter(im);draw(q,self.p,i,-1,self.canvas.frame,transparent);q.end();return im
     def save_png(self):
-        p,_=QFileDialog.getSaveFileName(self,"Save menu","menu.png","PNG (*.png)")
+        p,_=QFileDialog.getSaveFileName(self,T("Save menu"),"menu.png","PNG (*.png)")
         if p:self.render(self.page).save(p)
     def library(self):
-        d=QDialog(self);d.setWindowTitle("Templates & assets");d.resize(850,620);l=QVBoxLayout(d);tabs=QTabWidget();l.addWidget(tabs)
-        scroll=QScrollArea();scroll.setWidgetResizable(True);w=QWidget();g=QGridLayout(w);scroll.setWidget(w);tabs.addTab(scroll,"24 templates")
+        d=QDialog(self);d.setWindowTitle(T("Templates & assets"));d.resize(850,620);l=QVBoxLayout(d);tabs=QTabWidget();l.addWidget(tabs)
+        scroll=QScrollArea();scroll.setWidgetResizable(True);w=QWidget();g=QGridLayout(w);scroll.setWidget(w);tabs.addTab(scroll,T("24 templates"))
         from PySide6.QtGui import QPixmap,QIcon
         from PySide6.QtCore import QSize
         for i,t in enumerate(THEMES):
             p=fresh();p.update(template=i,bg=t[1],accent=t[2],style=t[3]);im=QImage(960,540,QImage.Format.Format_ARGB32);im.fill(Qt.GlobalColor.transparent);q=QPainter(im);draw(q,p,0);q.end()
-            b=QPushButton(t[0]);b.setIcon(QIcon(QPixmap.fromImage(im)));b.setIconSize(QSize(220,124));b.clicked.connect(lambda _,j=i:(self.apply_theme(j),d.accept()));g.addWidget(b,i//3,i%3)
-        for title,kind,glob in [("Motion backgrounds","motion","*.mp4"),("Music","music","*.mp3")]:
-            w=QWidget();v=QVBoxLayout(w);tabs.addTab(w,title)
+            b=QPushButton(T(t[0]));b.setIcon(QIcon(QPixmap.fromImage(im)));b.setIconSize(QSize(220,124));b.clicked.connect(lambda _,j=i:(self.apply_theme(j),d.accept()));g.addWidget(b,i//3,i%3)
+        for title,kind,glob in [(T("Motion backgrounds"),"motion","*.mp4"),("Music","music","*.mp3")]:
+            w=QWidget();v=QVBoxLayout(w);tabs.addTab(w,T(title))
             for p in sorted((ROOT/"assets").glob(glob)):
                 b=QPushButton(p.stem);b.clicked.connect(lambda _,k=kind,p=str(p):(self.media(k,p),d.accept()));v.addWidget(b)
             v.addStretch()
-        w=QWidget();v=QVBoxLayout(w);tabs.addTab(w,"12 button styles")
+        w=QWidget();v=QVBoxLayout(w);tabs.addTab(w,T("12 button styles"))
         for st in STYLES:
-            b=QPushButton(st);b.clicked.connect(lambda _,s=st:(self.style.setCurrentText(s),d.accept()));v.addWidget(b)
+            b=QPushButton(T(st));b.clicked.connect(lambda _,s=st:(self.style.setCurrentIndex(STYLES.index(s)),d.accept()));v.addWidget(b)
         d.exec()
     def online(self):
-        q,ok=QInputDialog.getText(self,"Find online assets","Search images or backgrounds (opens optional web search)")
+        q,ok=QInputDialog.getText(self,T("Find online assets"),T("Search images or backgrounds (opens optional web search)"))
         if ok and q:QDesktopServices.openUrl(QUrl("https://www.google.com/search?tbm=isch&q="+urllib.parse.quote(q)))
     def import_url(self):
-        url,ok=QInputDialog.getText(self,"Import media","Direct HTTPS media URL (not a webpage)")
+        url,ok=QInputDialog.getText(self,T("Import media"),T("Direct HTTPS media URL (not a webpage)"))
         if not ok or not url:return
         from urllib.request import urlopen, Request
         from urllib.parse import urlsplit
@@ -328,9 +373,9 @@ class Studio(QMainWindow):
         ext=Path(p.path).suffix.lower()
         allowed={".png":"background",".jpg":"background",".jpeg":"background",".webp":"background",".gif":"motion",".mp4":"motion",".webm":"motion",".mov":"motion",".mp3":"music",".wav":"music",".m4a":"music",".ogg":"music"}
         if p.scheme!="https" or not p.netloc or ext not in allowed:
-            QMessageBox.warning(self,"Import","Use an HTTPS link to a supported media file.");return
+            QMessageBox.warning(self,T("Import"),T("Use an HTTPS link to a supported media file."));return
         choices={"background":["background","button"],"motion":["motion","intro"],"music":["music"]}[allowed[ext]]
-        kind,ok=QInputDialog.getItem(self,"Use media as","Asset type",choices,0,False)
+        kind,ok=QInputDialog.getItem(self,T("Use media as"),T("Asset type"),choices,0,False)
         if not ok:return
         root=Path.home()/".usb-menu-studio"/"imports";root.mkdir(parents=True,exist_ok=True)
         dest=root/(hashlib.sha256(url.encode()).hexdigest()[:24]+ext);part=dest.with_suffix(ext+".part")
@@ -349,15 +394,15 @@ class Studio(QMainWindow):
             if kind=="button":self.edit("image",str(dest))
             else:self.media(kind,str(dest))
         except Exception as e:
-            part.unlink(missing_ok=True);QMessageBox.warning(self,"Import failed",str(e))
+            part.unlink(missing_ok=True);QMessageBox.warning(self,T("Import failed"),str(e))
     def choose_folder(self,field):
-        p=QFileDialog.getExistingDirectory(self,"Choose folder")
+        p=QFileDialog.getExistingDirectory(self,T("Choose folder"))
         if p:field.setText(p)
     def check_tools(self):
         self.log.setPlainText("\n".join(n+": "+str(tool(n,self.tools.text()) or "MISSING") for n in ("ffmpeg","dvdauthor","spumux")))
     def thumbnails(self):
         ff=tool("ffmpeg",self.tools.text())
-        if not ff:QMessageBox.warning(self,"Thumbnails","FFmpeg not found");return
+        if not ff:QMessageBox.warning(self,T("Thumbnails"),T("FFmpeg not found"));return
         root=Path.home()/".usb-menu-studio"/"thumbs";root.mkdir(parents=True,exist_ok=True)
         import hashlib
         for path in self.p["episodes"]:
@@ -371,7 +416,7 @@ class Studio(QMainWindow):
         self.canvas.update()
     def start_export(self):
         if self.worker and self.worker.isRunning():return
-        if not self.out.text() or not self.p["episodes"]:QMessageBox.warning(self,"Export","Choose USB folder and add videos.");return
+        if not self.out.text() or not self.p["episodes"]:QMessageBox.warning(self,T("Export"),T("Choose USB folder and add videos."));return
         tmp=tempfile.TemporaryDirectory();screens=[]
         for i in range(pages(self.p)):
             p=str(Path(tmp.name)/f"menu{i}.png");self.render(i,True).save(p);screens.append(dict(png=p,buttons=copy.deepcopy(buttons(self.p,i))))
@@ -379,13 +424,13 @@ class Studio(QMainWindow):
         self.worker.log.connect(self.log.appendPlainText);self.worker.done.connect(self.finished);self.worker.start()
     def finished(self,e):
         self.build.setEnabled(True)
-        if e:self.log.appendPlainText(e);QMessageBox.warning(self,"Export failed",e)
-        else:QMessageBox.information(self,"Export complete","VIDEO_TS created on USB.")
+        if e:self.log.appendPlainText(e);QMessageBox.warning(self,T("Export failed"),e)
+        else:QMessageBox.information(self,T("Export complete"),T("VIDEO_TS created on USB."))
     def closeEvent(self,e):
-        if self.worker and self.worker.isRunning():QMessageBox.warning(self,"Export","Wait for current export to finish before closing.");e.ignore()
+        if self.worker and self.worker.isRunning():QMessageBox.warning(self,T("Export"),T("Wait for current export to finish before closing."));e.ignore()
         else:e.accept()
 if __name__=="__main__":
-    a=QApplication(sys.argv);w=Studio();w.show()
+    a=QApplication(sys.argv);w=Studio();a.studio=w;w.show()
     if "--smoke-test" in sys.argv:
         assert w.render(0).width()==960
         sys.exit(0)
