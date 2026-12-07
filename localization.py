@@ -1,5 +1,9 @@
 from PySide6.QtCore import QSettings
 AR = {
+  "Design": "التصميم",
+  "Media": "الوسائط",
+  "Buttons": "الأزرار",
+  "Menu actions": "إدارة القوائم",
   "Project": "المشروع",
   "New": "جديد",
   "Open project": "فتح مشروع",
