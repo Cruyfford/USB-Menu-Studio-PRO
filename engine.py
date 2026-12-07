@@ -131,7 +131,8 @@ def export(project, screens, out, custom="", replace=False, log=print):
     for note in notes:log(note)
     if len(tools)!=3:raise RuntimeError("Authoring tools failed preflight:\n"+"\n".join(notes))
     ff=tools["ffmpeg"]
-    standard=project.get("format","ntsc")
+    standard=project.get("format","ntsc").lower()
+    if standard not in ("ntsc","pal"):raise ValueError("Invalid DVD format")
     h=576 if standard=="pal" else 480
     target=standard+"-dvd"
     duration=max(5,min(600,int(project.get("duration",30))))
@@ -165,7 +166,7 @@ def export(project, screens, out, custom="", replace=False, log=print):
         run([ff,"-y","-hide_banner","-loglevel","error","-i",str(Path(src).resolve()),"-map","0:v:0","-map","0:a:0?","-vf",dvd_scale(h),"-target",target,"-aspect","16:9","-c:a","ac3","-ac","2",dst],wd)
     with tempfile.TemporaryDirectory(prefix="USBStudio-") as wd:
         wd=Path(wd)
-        xml=ET.Element("dvdauthor",dest="dvd")
+        xml=ET.Element("dvdauthor",dest="dvd",format=standard)
         vm=el(xml,"vmgm");command(vm,"fpc","jump titleset 1 menu entry root;")
         ts=el(xml,"titleset"); menus=el(ts,"menus")
         el(menus,"video",format=standard,aspect="16:9");el(menus,"audio",format="ac3")
@@ -195,7 +196,7 @@ def export(project, screens, out, custom="", replace=False, log=print):
                 args+=["-loop","1","-i",p+".png"];ai=1;vf=["-vf",f"scale=720:{h},setsar=1","-map","0:v:0"]
             if music: args+=["-stream_loop","-1","-i",str(Path(music).resolve())]
             else: args+=["-f","lavfi","-i","anullsrc=r=48000:cl=stereo"]
-            args+=vf+["-map",f"{ai}:a:0","-t",str(duration),"-target",target,"-aspect","16:9","-c:a","ac3","-b:a","192k",p+"-raw.mpg"]
+            args+=vf+["-map",f"{ai}:a:0","-t",str(duration),"-target",target,"-aspect","16:9","-af","aresample=48000:async=1:first_pts=0","-ar","48000","-ac","2","-c:a","ac3","-b:a","192k",p+"-raw.mpg"]
             run(args,wd)
             with open(wd/(p+"-raw.mpg"),"rb") as src,open(wd/(p+".mpg"),"wb") as dst:
                 run([tools["spumux"],"-m","dvd","-v","2",p+".xml"],wd,src,dst)
@@ -222,8 +223,13 @@ def export(project, screens, out, custom="", replace=False, log=print):
             pgc=el(titles,"pgc");el(pgc,"vob",file=f"title{i}.mpg")
             command(pgc,"post",(f"if (g0 == 1) jump title {i+1}; " if i<len(eps) else "")+"g0=0; call menu entry root;")
         ET.ElementTree(xml).write(wd/"dvd.xml",encoding="utf-8")
-        log("Authoring DVD navigation")
-        run([tools["dvdauthor"],"-x","dvd.xml"],wd)
+        log("Authoring DVD navigation ("+standard.upper()+")")
+        try:
+            run([tools["dvdauthor"],"-x","dvd.xml"],wd)
+        except Exception:
+            diagnostic=Path.home()/".usb-menu-studio";diagnostic.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(wd/"dvd.xml",diagnostic/"last-dvd.xml")
+            raise
         src=wd/"dvd"/"VIDEO_TS"
         if not (src/"VIDEO_TS.IFO").is_file(): raise RuntimeError("DVD authoring did not produce IFO")
         stage=out/(".USBStudio-"+str(time.time_ns()))
