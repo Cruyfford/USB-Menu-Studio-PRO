@@ -104,7 +104,7 @@ def draw(q,p,i,selected=-1,frame=None,exporting=False):
             q.setBrush(Qt.BrushStyle.NoBrush);q.setPen(QPen(color(p["highlight"]),4));q.drawRect(r)
 class Canvas(QWidget):
     def __init__(self,owner):
-        super().__init__();self.owner=owner;self.frame=None;self.drag=None;self.setMinimumSize(400,225);self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        super().__init__();self.owner=owner;self.frame=None;self.drag=None;self.setMinimumSize(280,158);self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
     def geometry_scale(self):
         s=min(self.width()/960,self.height()/540);return s,(self.width()-960*s)/2,(self.height()-540*s)/2
     def paintEvent(self,e):
@@ -142,19 +142,28 @@ class Worker(QThread):
 class Studio(QMainWindow):
     def __init__(self):
         super().__init__();self.p=fresh();self.page=0;self.selected=0;self.preview=False;self.loading=False;self.worker=None
-        self.setWindowTitle("USB MENU STUDIO PRO 3.1  •  CRUYFFORD");self.setLayoutDirection(Qt.LayoutDirection.RightToLeft if lang()=="ar" else Qt.LayoutDirection.LeftToRight);self.resize(1450,850)
-        self.setStyleSheet("QWidget{background:#101827;color:#edf3ff;font:13px 'Segoe UI'} QGroupBox{border:1px solid #33465f;border-radius:8px;margin-top:12px;padding:10px} QGroupBox::title{subcontrol-origin:margin;left:10px;color:#9cbcff} QPushButton,QComboBox,QLineEdit,QSpinBox,QListWidget,QPlainTextEdit{background:#1d2b40;border:1px solid #40536c;border-radius:6px;padding:7px} QPushButton:hover{background:#355b9f} QPushButton:pressed{background:#24477c} QToolBar{spacing:8px;background:#17243a;padding:8px} QLabel{background:transparent}")
-        bar=self.addToolBar(T("Project"));bar.setMovable(False)
-        for label,fn in [(T("New"),self.new),(T("Open project"),self.open),(T("Save project"),self.save),(T("Asset library"),self.library),(T("Find online"),self.online),(T("Import media URL"),self.import_url),(T("Preview remote"),self.toggle_preview),(T("Save menu PNG"),self.save_png),(T("Settings"),self.settings)]:
-            a=QAction(label,self);a.triggered.connect(fn);bar.addAction(a)
+        self.setWindowTitle("USB MENU STUDIO PRO 3.1  •  CRUYFFORD");self.setLayoutDirection(Qt.LayoutDirection.RightToLeft if lang()=="ar" else Qt.LayoutDirection.LeftToRight);self.resize(1440,850);self.setMinimumSize(950,600)
+        self.setStyleSheet("QWidget{background:#111720;color:#e6edf7;font:13px 'Segoe UI'} QMainWindow{background:#0b1018} QGroupBox{border:1px solid #293748;border-radius:12px;margin-top:16px;padding:12px;background:#151e2b} QGroupBox::title{subcontrol-origin:margin;subcontrol-position:top left;left:12px;color:#a9bbd5;padding:0 5px;background:#151e2b} QPushButton,QToolButton{background:#243247;border:1px solid #36485f;border-radius:8px;padding:8px 13px;min-height:20px;font-weight:600} QPushButton:hover,QToolButton:hover{background:#344c70;border-color:#7199e8} QPushButton:pressed,QToolButton:pressed{background:#254479} QPushButton:disabled{color:#67758b;background:#202936} QComboBox,QLineEdit,QSpinBox,QListWidget,QPlainTextEdit{background:#0e1520;border:1px solid #35465c;border-radius:7px;padding:6px;min-height:23px;selection-background-color:#315fba} QComboBox QAbstractItemView{background:#182335;selection-background-color:#315fba;padding:4px} QTabWidget::pane{border:1px solid #293748;border-radius:10px;background:#151e2b;top:-1px} QTabBar::tab{background:#1a2432;color:#9fadc3;border:0;padding:10px 13px;margin:2px;border-radius:7px} QTabBar::tab:selected{background:#345ca7;color:white} QScrollArea{border:0;background:transparent} QScrollBar:vertical{background:#111720;width:9px;margin:0} QScrollBar::handle:vertical{background:#445672;border-radius:4px;min-height:24px} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0} QToolBar{spacing:8px;background:#151e2b;padding:9px;border-bottom:1px solid #293748} QMenuBar,QMenu{background:#151e2b;padding:5px} QMenu::item:selected,QMenuBar::item:selected{background:#345ca7;border-radius:4px} QLabel{background:transparent} QSplitter::handle{background:#293748;width:4px} QCheckBox{spacing:8px;padding:4px} QStatusBar{background:#151e2b;color:#9fadc3}")
+        bar=self.addToolBar(T("Project"));bar.setMovable(False);bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        for label,items in [("Project",[("New",self.new),("Open project",self.open),("Save project",self.save),("Save menu PNG",self.save_png)]),("Asset library",[("Asset library",self.library),("Find online",self.online),("Import media URL",self.import_url)])]:
+            btn=QToolButton();btn.setText(T(label)+"  ▾");btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup);menu=QMenu(btn)
+            for name,fn in items:menu.addAction(T(name),fn)
+            btn.setMenu(menu);bar.addWidget(btn)
+        for label,fn in [("Preview remote",self.toggle_preview),("Settings",self.settings)]:
+            btn=QPushButton(T(label));btn.clicked.connect(fn);bar.addWidget(btn)
         splitter=QSplitter();self.setCentralWidget(splitter)
-        left=QWidget();ll=QVBoxLayout(left);right=QWidget();rl=QVBoxLayout(right);middle=QWidget();ml=QVBoxLayout(middle)
-        def scroll(w):
-            s=QScrollArea();s.setWidgetResizable(True);s.setWidget(w);return s
-        splitter.addWidget(scroll(left));splitter.addWidget(middle);splitter.addWidget(scroll(right));splitter.setSizes([300,850,300]);splitter.setStretchFactor(1,1)
+        left=QTabWidget();right=QTabWidget();middle=QWidget();ml=QVBoxLayout(middle);ml.setContentsMargins(12,12,12,12);ml.setSpacing(12)
+        def tab(parent,title):
+            w=QWidget();layout=QVBoxLayout(w);layout.setContentsMargins(10,10,10,10);layout.setSpacing(10)
+            sc=QScrollArea();sc.setWidgetResizable(True);sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff);sc.setWidget(w)
+            parent.addTab(sc,T(title));return layout
+        ll=tab(left,"Design");media_layout=tab(left,"Media");episodes_layout=tab(left,"Episodes")
+        rl=tab(right,"Buttons");build_layout=tab(right,"Export")
+        left.setMinimumWidth(285);right.setMinimumWidth(285);left.setMaximumWidth(440);right.setMaximumWidth(440)
+        splitter.addWidget(left);splitter.addWidget(middle);splitter.addWidget(right);splitter.setChildrenCollapsible(False);splitter.setSizes([320,810,320]);splitter.setStretchFactor(1,1)
         self.controls={}
         def group(title,layout):
-            g=QGroupBox(title);f=QFormLayout(g);layout.addWidget(g);return f
+            g=QGroupBox(title);f=QFormLayout(g);f.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows);f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow);f.setVerticalSpacing(9);layout.addWidget(g);return f
         f=group(T("01 / MEDIA & THEME"),ll)
         self.title=QLineEdit();f.addRow(T("Disc title"),self.title);self.title.textChanged.connect(lambda v:self.setp("title",v))
         self.theme=QComboBox();self.theme.addItems([T(x[0]) for x in THEMES]);f.addRow(T("Template"),self.theme);self.theme.currentIndexChanged.connect(self.apply_theme)
@@ -164,26 +173,29 @@ class Studio(QMainWindow):
         self.shadow=QCheckBox(T("Text shadow"));f.addRow(self.shadow);self.shadow.toggled.connect(lambda v:self.setp("shadow",v))
         for key,label in [("bg",T("Background")),("accent",T("Accent")),("text",T("Text")),("highlight",T("Highlight")),("pressed",T("Pressed"))]:
             b=QPushButton();f.addRow(label,b);self.controls[key]=b;b.clicked.connect(lambda _,k=key:self.pick_color(k))
+        ll.addStretch();f=group(T("Media"),media_layout)
         for key,label,pattern in [("background",T("Image"),"Images (*.png *.jpg *.jpeg *.webp)"),("motion",T("Motion MP4 / GIF"),"Video (*.mp4 *.gif *.mov *.mkv *.webm)"),("music",T("Menu music"),"Audio (*.mp3 *.wav *.aac *.m4a *.ogg)"),("intro",T("Intro video"),"Video (*.mp4 *.mkv *.mov)")]:
-            line=QLineEdit();line.setReadOnly(True);b=QPushButton("…");c=QPushButton("×");h=QHBoxLayout();h.addWidget(line);h.addWidget(b);h.addWidget(c);f.addRow(label,h);self.controls[key]=line
+            line=QLineEdit();line.setReadOnly(True);line.setMinimumWidth(40);b=QPushButton("…");b.setFixedWidth(42);c=QPushButton("×");c.setFixedWidth(42);h=QHBoxLayout();h.addWidget(line);h.addWidget(b);h.addWidget(c);f.addRow(label,h);self.controls[key]=line
             b.clicked.connect(lambda _,k=key,pat=pattern:self.pick_media(k,pat));c.clicked.connect(lambda _,k=key:self.media(k,""))
         self.duration=QSpinBox();self.duration.setRange(5,600);f.addRow(T("Loop seconds"),self.duration);self.duration.valueChanged.connect(lambda v:self.setp("duration",v))
         self.format=QComboBox();self.format.addItems(["ntsc","pal"]);f.addRow(T("DVD format"),self.format);self.format.currentTextChanged.connect(lambda v:self.setp("format",v))
         music=QPushButton(T("Play / pause music"));f.addRow(music);music.clicked.connect(self.music_toggle)
-        ep=group(T("02 / EPISODES"),ll);self.list=QListWidget();ep.addRow(self.list)
+        media_layout.addStretch();ep=group(T("02 / EPISODES"),episodes_layout);self.list=QListWidget();ep.addRow(self.list)
         for label,fn in [(T("Add videos"),self.add_episodes),(T("Remove selected"),self.remove_episode),(T("Move up"),lambda:self.move_episode(-1)),(T("Move down"),lambda:self.move_episode(1)),(T("Generate thumbnails"),self.thumbnails)]:
             b=QPushButton(label);b.clicked.connect(fn);ep.addRow(b)
-        ll.addStretch()
+        episodes_layout.addStretch()
         h=QHBoxLayout();ml.addLayout(h);self.pagebox=QComboBox();h.addWidget(self.pagebox,1);self.pagebox.currentIndexChanged.connect(self.switch)
-        for label,fn in [(T("+ Custom menu"),self.add_page),(T("Delete custom menu"),self.delete_page),(T("Reset layout"),self.reset_page)]:
-            b=QPushButton(label);b.clicked.connect(fn);h.addWidget(b)
+        menu_button=QToolButton();menu_button.setText(T("Menu actions")+"  ▾");menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup);menu=QMenu(menu_button)
+        for label,fn in [(T("+ Custom menu"),self.add_page),(T("Delete custom menu"),self.delete_page),(T("Reset layout"),self.reset_page)]:menu.addAction(label,fn)
+        menu_button.setMenu(menu);h.addWidget(menu_button)
         self.canvas=Canvas(self);ml.addWidget(self.canvas,1)
-        build=group(T("04 / BUILD TO USB"),ml)
+        export_btn=QPushButton(T("CREATE DVD MENU ON USB"));export_btn.setStyleSheet("background:#365fc5;border:1px solid #7596ef;font-weight:bold;padding:12px");export_btn.clicked.connect(lambda:right.setCurrentIndex(1));ml.addWidget(export_btn)
+        build=group(T("04 / BUILD TO USB"),build_layout)
         self.out=QLineEdit();b=QPushButton(T("Browse"));h=QHBoxLayout();h.addWidget(self.out);h.addWidget(b);build.addRow(T("USB folder"),h);b.clicked.connect(lambda:self.choose_folder(self.out))
         self.tools=QLineEdit();b=QPushButton(T("Browse"));c=QPushButton(T("Check"));h=QHBoxLayout();h.addWidget(self.tools);h.addWidget(b);h.addWidget(c);build.addRow(T("Tools folder"),h);b.clicked.connect(lambda:self.choose_folder(self.tools));c.clicked.connect(self.check_tools)
         self.replace=QCheckBox(T("Back up existing VIDEO_TS"));build.addRow(self.replace)
         self.build=QPushButton(T("CREATE DVD MENU ON USB"));self.build.setStyleSheet("background:#3366cc;font-weight:bold;padding:12px");self.build.clicked.connect(self.start_export);build.addRow(self.build)
-        self.log=QPlainTextEdit();self.log.setReadOnly(True);self.log.setMaximumHeight(100);build.addRow(self.log)
+        self.log=QPlainTextEdit();self.log.setReadOnly(True);self.log.setMaximumHeight(100);build.addRow(self.log);build_layout.addStretch()
         f=group(T("03 / BUTTON PROPERTIES"),rl)
         self.label=QLineEdit();f.addRow(T("Text"),self.label);self.label.textChanged.connect(lambda v:self.edit("label",v))
         for k,maxv in [("x",960),("y",540),("w",960),("h",540)]:
@@ -193,7 +205,7 @@ class Studio(QMainWindow):
         self.override=QComboBox();self.override.addItems([""]+[T(st) for st in STYLES]);f.addRow(T("Design override"),self.override);self.override.currentIndexChanged.connect(lambda i:self.edit("style",([""]+STYLES)[i]) if i>=0 else None)
         for label,fn in [(T("Choose button PNG"),self.button_image),(T("Clear button PNG"),lambda:self.edit("image","")),(T("+ Add button"),self.add_button),(T("Delete button"),self.delete_button)]:
             b=QPushButton(label);f.addRow(b);b.clicked.connect(fn)
-        rl.addWidget(QLabel(T("Drag buttons on the canvas.\nUse arrow keys + Enter in preview.\nDVD export is standard definition.")));rl.addStretch()
+        hint=QLabel(T("Drag buttons on the canvas.\nUse arrow keys + Enter in preview.\nDVD export is standard definition."));hint.setWordWrap(True);rl.addWidget(hint);rl.addStretch()
         self.video=QMediaPlayer(self);self.sink=QVideoSink(self);self.video.setVideoSink(self.sink);self.video.setLoops(QMediaPlayer.Loops.Infinite);self.sink.videoFrameChanged.connect(self.frame)
         self.audio=QMediaPlayer(self);self.audioout=QAudioOutput(self);self.audio.setAudioOutput(self.audioout);self.audio.setLoops(QMediaPlayer.Loops.Infinite)
         self.audioout.setVolume(prefs().value("volume",80,type=int)/100)
@@ -433,5 +445,7 @@ if __name__=="__main__":
     a=QApplication(sys.argv);w=Studio();a.studio=w;w.show()
     if "--smoke-test" in sys.argv:
         assert w.render(0).width()==960
+        assert w.findChildren(QTabWidget)
+        assert w.audio.loops()==QMediaPlayer.Loops.Infinite if flag("repeat") else w.audio.loops()==1
         sys.exit(0)
     sys.exit(a.exec())
