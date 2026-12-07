@@ -1,0 +1,38 @@
+name: Windows desktop build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          choco install ffmpeg -y --no-progress
+      - name: Create original built-in media
+        run: python generate_assets.py
+      - name: Smoke test native UI
+        run: |
+          python -m py_compile studio.py engine.py generate_assets.py
+          $env:QT_QPA_PLATFORM="offscreen"
+          python studio.py --smoke-test
+      - name: Build standalone Windows program
+        run: |
+          python -m PyInstaller --noconfirm --clean --windowed --onedir --name USBMenuStudioPRO studio.py
+          Copy-Item assets dist/USBMenuStudioPRO/assets -Recurse
+          Copy-Item Install-Authoring-Tools.ps1, README.md dist/USBMenuStudioPRO/
+      - name: Package Windows program
+        run: Compress-Archive -Path dist/USBMenuStudioPRO -DestinationPath USBMenuStudioPRO-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: USBMenuStudioPRO-Windows-x64
+          path: USBMenuStudioPRO-Windows-x64.zip
+          if-no-files-found: error
