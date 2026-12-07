@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt, QRectF, QUrl, QThread, Signal, QBuffer, QIODevice
 from PySide6.QtGui import QColor, QPainter, QPen, QFont, QImage, QLinearGradient, QRadialGradient, QAction, QDesktopServices
 from PySide6.QtWidgets import *
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
-from engine import ROOT, tool, export, run
+from engine import ROOT, tool, export, run, check_all
 from localization import T, lang, prefs, flag
 
 THEMES=[
@@ -142,7 +142,7 @@ class Worker(QThread):
 class Studio(QMainWindow):
     def __init__(self):
         super().__init__();self.p=fresh();self.page=0;self.selected=0;self.preview=False;self.loading=False;self.worker=None
-        self.setWindowTitle("USB MENU STUDIO PRO 3.1  •  CRUYFFORD");self.setLayoutDirection(Qt.LayoutDirection.RightToLeft if lang()=="ar" else Qt.LayoutDirection.LeftToRight);self.resize(1440,850);self.setMinimumSize(950,600)
+        self.setWindowTitle("USB MENU STUDIO PRO 3.2  •  CRUYFFORD");self.setLayoutDirection(Qt.LayoutDirection.RightToLeft if lang()=="ar" else Qt.LayoutDirection.LeftToRight);self.resize(1440,850);self.setMinimumSize(950,600)
         self.setStyleSheet("QWidget{background:#111720;color:#e6edf7;font:13px 'Segoe UI'} QMainWindow{background:#0b1018} QGroupBox{border:1px solid #293748;border-radius:12px;margin-top:16px;padding:12px;background:#151e2b} QGroupBox::title{subcontrol-origin:margin;subcontrol-position:top left;left:12px;color:#a9bbd5;padding:0 5px;background:#151e2b} QPushButton,QToolButton{background:#243247;border:1px solid #36485f;border-radius:8px;padding:8px 13px;min-height:20px;font-weight:600} QPushButton:hover,QToolButton:hover{background:#344c70;border-color:#7199e8} QPushButton:pressed,QToolButton:pressed{background:#254479} QPushButton:disabled{color:#67758b;background:#202936} QComboBox,QLineEdit,QSpinBox,QListWidget,QPlainTextEdit{background:#0e1520;border:1px solid #35465c;border-radius:7px;padding:6px;min-height:23px;selection-background-color:#315fba} QComboBox QAbstractItemView{background:#182335;selection-background-color:#315fba;padding:4px} QTabWidget::pane{border:1px solid #293748;border-radius:10px;background:#151e2b;top:-1px} QTabBar::tab{background:#1a2432;color:#9fadc3;border:0;padding:10px 13px;margin:2px;border-radius:7px} QTabBar::tab:selected{background:#345ca7;color:white} QScrollArea{border:0;background:transparent} QScrollBar:vertical{background:#111720;width:9px;margin:0} QScrollBar::handle:vertical{background:#445672;border-radius:4px;min-height:24px} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0} QToolBar{spacing:8px;background:#151e2b;padding:9px;border-bottom:1px solid #293748} QMenuBar,QMenu{background:#151e2b;padding:5px} QMenu::item:selected,QMenuBar::item:selected{background:#345ca7;border-radius:4px} QLabel{background:transparent} QSplitter::handle{background:#293748;width:4px} QCheckBox{spacing:8px;padding:4px} QStatusBar{background:#151e2b;color:#9fadc3}")
         bar=self.addToolBar(T("Project"));bar.setMovable(False);bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         for label,items in [("Project",[("New",self.new),("Open project",self.open),("Save project",self.save),("Save menu PNG",self.save_png)]),("Asset library",[("Asset library",self.library),("Find online",self.online),("Import media URL",self.import_url)])]:
@@ -411,7 +411,12 @@ class Studio(QMainWindow):
         p=QFileDialog.getExistingDirectory(self,T("Choose folder"))
         if p:field.setText(p)
     def check_tools(self):
-        self.log.setPlainText("\n".join(n+": "+str(tool(n,self.tools.text()) or "MISSING") for n in ("ffmpeg","dvdauthor","spumux")))
+        _,notes=check_all(self.tools.text());self.log.setPlainText("\n".join(notes));self.save_diagnostics()
+    def save_diagnostics(self):
+        try:
+            root=Path.home()/".usb-menu-studio";root.mkdir(parents=True,exist_ok=True)
+            (root/"export-log.txt").write_text(self.log.toPlainText(),encoding="utf-8")
+        except OSError:pass
     def thumbnails(self):
         ff=tool("ffmpeg",self.tools.text())
         if not ff:QMessageBox.warning(self,T("Thumbnails"),T("FFmpeg not found"));return
@@ -436,8 +441,8 @@ class Studio(QMainWindow):
         self.worker.log.connect(self.log.appendPlainText);self.worker.done.connect(self.finished);self.worker.start()
     def finished(self,e):
         self.build.setEnabled(True)
-        if e:self.log.appendPlainText(e);QMessageBox.warning(self,T("Export failed"),e)
-        else:QMessageBox.information(self,T("Export complete"),T("VIDEO_TS created on USB."))
+        if e:self.log.appendPlainText(e);self.save_diagnostics();QMessageBox.warning(self,T("Export failed"),e+"\n\nLog: "+str(Path.home()/".usb-menu-studio"/"export-log.txt"))
+        else:self.save_diagnostics();QMessageBox.information(self,T("Export complete"),T("VIDEO_TS created on USB."))
     def closeEvent(self,e):
         if self.worker and self.worker.isRunning():QMessageBox.warning(self,T("Export"),T("Wait for current export to finish before closing."));e.ignore()
         else:e.accept()
