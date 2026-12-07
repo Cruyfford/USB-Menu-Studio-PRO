@@ -1,5 +1,5 @@
 """DVD-Video authoring backend. No web server."""
-import os, sys, shutil, subprocess, tempfile, time, json
+import os, sys, shutil, subprocess, tempfile, time, json, re, math
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from PIL import Image, ImageDraw
@@ -55,11 +55,31 @@ def export(project, screens, out, custom="", replace=False, log=print):
     standard=project.get("format","ntsc")
     h=576 if standard=="pal" else 480
     target=standard+"-dvd"
-    duration=max(5,min(120,int(project.get("duration",30))))
+    duration=max(5,min(600,int(project.get("duration",30))))
     for ep in eps:
         if not Path(ep).is_file(): raise ValueError("Missing episode: "+ep)
     for name in ("motion","music","intro"):
         if project.get(name) and not Path(project[name]).is_file(): raise ValueError("Missing "+name)
+    # Probe audio independently: an MP4 background may itself contain music.
+    def probe_audio(path):
+        if not path:return False,0
+        p=subprocess.run([ff,"-hide_banner","-i",str(Path(path).resolve())],stdout=subprocess.PIPE,stderr=subprocess.PIPE,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        info=p.stderr.decode(errors="replace")
+        m=re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)",info)
+        seconds=(int(m[1])*3600+int(m[2])*60+float(m[3])) if m else 0
+        return bool(re.search(r"Stream .*Audio:",info)),seconds
+    music=project.get("music")
+    if music:
+        has_audio,audio_length=probe_audio(music)
+        if not has_audio:raise ValueError("Selected music has no readable audio track")
+    elif project.get("videoAudio",True) and project.get("motion"):
+        has_audio,audio_length=probe_audio(project["motion"])
+        music=project["motion"] if has_audio else None
+    else:
+        audio_length=0
+    if music and project.get("fullTrack",True) and audio_length>0:
+        duration=max(1,math.ceil(audio_length))
+    log(f"Menu cycle: {duration} seconds; audio: {Path(music).name if music else 'silent'}")
     def el(parent,tag,**attrs): return ET.SubElement(parent,tag,{k:str(v) for k,v in attrs.items()})
     def command(parent,tag,txt,**attrs): el(parent,tag,**attrs).text=txt
     def encode_video(src,dst,wd):
@@ -94,7 +114,6 @@ def export(project, screens, out, custom="", replace=False, log=print):
                 ai=2; vf=["-filter_complex_threads","1","-filter_complex",f"[0:v]scale=960:540:force_original_aspect_ratio=increase,crop=960:540,setsar=1[bg];[1:v]format=rgba[fg];[bg][fg]overlay=0:0:shortest=1,scale=720:{h},setsar=1[v]","-map","[v]"]
             else:
                 args+=["-loop","1","-i",p+".png"];ai=1;vf=["-vf",f"scale=720:{h},setsar=1","-map","0:v:0"]
-            music=project.get("music")
             if music: args+=["-stream_loop","-1","-i",str(Path(music).resolve())]
             else: args+=["-f","lavfi","-i","anullsrc=r=48000:cl=stereo"]
             args+=vf+["-map",f"{ai}:a:0","-t",str(duration),"-target",target,"-aspect","16:9","-c:a","ac3","-b:a","192k",p+"-raw.mpg"]
