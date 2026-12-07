@@ -174,7 +174,13 @@ AR = {
   "Burn subtitles into the video (MKV/MP4)": "دمج الترجمة داخل الفيديو (MKV/MP4)",
   "Audio language": "لغة الصوت",
   "Subtitle language": "لغة الترجمة",
-  "Working folder (temporary files)": "مجلد العمل (الملفات المؤقتة)"
+  "Working folder (temporary files)": "مجلد العمل (الملفات المؤقتة)",
+  "Play music": "تشغيل الموسيقى",
+  "Pause music": "إيقاف الموسيقى مؤقتاً",
+  "No audio output device found": "لم يتم العثور على جهاز إخراج صوت",
+  "Choose menu music first (Media tab).": "اختر موسيقى القائمة أولاً من تبويب الوسائط.",
+  "System default": "افتراضي النظام",
+  "Audio output": "جهاز إخراج الصوت"
 }
 
 def prefs():

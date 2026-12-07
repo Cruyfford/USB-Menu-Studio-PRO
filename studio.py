@@ -3,7 +3,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QRectF, QUrl, QThread, Signal, QBuffer, QIODevice, QSize
 from PySide6.QtGui import QColor, QPainter, QPen, QFont, QImage, QLinearGradient, QRadialGradient, QAction, QDesktopServices
 from PySide6.QtWidgets import *
-from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink, QMediaDevices
 from engine import ROOT, tool, export, run, check_all, probe, cancel as cancel_export, Cancelled
 from localization import T, lang, prefs, flag
 
@@ -371,7 +371,10 @@ class Studio(QMainWindow):
             b=QPushButton(icon("folder"),"");b.setObjectName("IconBtn");b.setToolTip(T("Browse"));c=QPushButton(icon("x"),"");c.setObjectName("IconBtn");c.setToolTip(T("Clear"))
             h=QHBoxLayout();h.setSpacing(6);h.addWidget(line,1);h.addWidget(b);h.addWidget(c);f.addRow(label(T(name)),h);self.controls[key]=line
             b.clicked.connect(lambda _,k=key,pat=pattern:self.pick_media(k,pat));c.clicked.connect(lambda _,k=key:self.media(k,""))
-        music=QPushButton(icon("music"),T("Play / pause music"));f.addRow(music);music.clicked.connect(self.music_toggle)
+        self.music_btn=QPushButton(icon("play"),T("Play music"));self.music_btn.clicked.connect(self.music_toggle)
+        self.vol=QSlider(Qt.Orientation.Horizontal);self.vol.setRange(0,100);self.vol.setValue(prefs().value("volume",80,type=int));self.vol.setToolTip(T("Preview volume"))
+        self.vol.valueChanged.connect(lambda v:(self.audioout.setVolume(v/100),prefs().setValue("volume",v)))
+        h=QHBoxLayout();h.setSpacing(10);h.addWidget(self.music_btn,1);vi=QLabel();vi.setPixmap(icon("music","#6f7b90").pixmap(16,16));h.addWidget(vi);h.addWidget(self.vol,1);f.addRow(h)
         f=card(T("DVD"),media_layout)
         self.duration=spin(5,600," s");self.format=QComboBox();self.format.addItems(["ntsc","pal"])
         h=QHBoxLayout();h.setSpacing(10)
@@ -462,7 +465,10 @@ class Studio(QMainWindow):
         self.audioout.setVolume(prefs().value("volume",80,type=int)/100)
         self.audio.setLoops(QMediaPlayer.Loops.Infinite if flag("repeat") else 1)
         self.audio.mediaStatusChanged.connect(self.audio_status)
-        self.audio.errorOccurred.connect(lambda e,msg:self.statusBar().showMessage(T("Music playback error")+": "+msg,8000))
+        self.audio.errorOccurred.connect(self.audio_error)
+        self.audio.playbackStateChanged.connect(self.music_state)
+        # Follow the Windows default output (HDMI/TV, headphones, Bluetooth) when it changes after start-up.
+        self.devices=QMediaDevices(self);self.devices.audioOutputsChanged.connect(self.pick_audio_device);self.pick_audio_device()
         self.audio_wanted=False
         self.p["format"]=prefs().value("format","ntsc",type=str)
         self.p["fullTrack"]=flag("fullTrack")
@@ -494,6 +500,9 @@ class Studio(QMainWindow):
         d=QDialog(self);d.setWindowTitle(T("Settings"));d.resize(540,460);f=QFormLayout(d);f.setContentsMargins(20,20,20,20);f.setVerticalSpacing(10);f.setHorizontalSpacing(14)
         language=QComboBox();language.addItem("العربية","ar");language.addItem("English","en");language.setCurrentIndex(language.findData(lang()));f.addRow(T("Language"),language)
         volume=QSpinBox();volume.setRange(0,100);volume.setSuffix("%");volume.setValue(prefs().value("volume",80,type=int));f.addRow(T("Preview volume"),volume)
+        dev=QComboBox();dev.addItem(T("System default"),"")
+        for d in QMediaDevices.audioOutputs():dev.addItem(d.description(),d.description())
+        dev.setCurrentIndex(max(0,dev.findData(prefs().value("audioDevice","",type=str))));f.addRow(T("Audio output"),dev)
         repeat=QCheckBox(T("Repeat music"));repeat.setChecked(flag("repeat"));f.addRow(repeat)
         auto=QCheckBox(T("Auto-play music"));auto.setChecked(flag("autoplay"));f.addRow(auto)
         full=QCheckBox(T("Full track in DVD menu"));full.setChecked(self.p.get("fullTrack",True));f.addRow(full)
@@ -505,14 +514,25 @@ class Studio(QMainWindow):
         h=QHBoxLayout();save=QPushButton(T("Save settings"));save.setObjectName("Primary");cancel=QPushButton(T("Cancel"));h.addStretch();h.addWidget(save);h.addWidget(cancel);f.addRow(h);save.clicked.connect(d.accept);cancel.clicked.connect(d.reject)
         if not d.exec():return
         old=lang();q=prefs()
-        for k,v in {"language":language.currentData(),"volume":volume.value(),"repeat":repeat.isChecked(),"autoplay":auto.isChecked(),"fullTrack":full.isChecked(),"videoAudio":va.isChecked(),"format":fmt.currentText(),"output":fields["output"].text(),"workdir":fields["workdir"].text(),"tools":fields["tools"].text()}.items():q.setValue(k,v)
+        for k,v in {"language":language.currentData(),"volume":volume.value(),"repeat":repeat.isChecked(),"autoplay":auto.isChecked(),"fullTrack":full.isChecked(),"videoAudio":va.isChecked(),"format":fmt.currentText(),"audioDevice":dev.currentData(),"output":fields["output"].text(),"workdir":fields["workdir"].text(),"tools":fields["tools"].text()}.items():q.setValue(k,v)
         q.sync();self.p["fullTrack"]=full.isChecked();self.p["videoAudio"]=va.isChecked()
         if old!=lang():
             w=Studio();w.p=copy.deepcopy(self.p);w.page=self.page;w.selected=self.selected;w.sync();w.show();QApplication.instance().studio=w
             w.media("motion",w.p["motion"]);w.media("music",w.p["music"]);self.audio_wanted=False;self.audio.stop();self.video.stop();self.close()
         else:
-            self.audioout.setVolume(volume.value()/100);self.audio.setLoops(QMediaPlayer.Loops.Infinite if repeat.isChecked() else 1)
+            self.vol.setValue(volume.value());self.pick_audio_device();self.audio.setLoops(QMediaPlayer.Loops.Infinite if repeat.isChecked() else 1)
             self.out.setText(fields["output"].text());self.tools.setText(fields["tools"].text());self.refresh_audio()
+    def pick_audio_device(self):
+        want=prefs().value("audioDevice","",type=str);outs=QMediaDevices.audioOutputs()
+        dev=next((d for d in outs if d.description()==want),None) or QMediaDevices.defaultAudioOutput()
+        if outs and not dev.isNull():self.audioout.setDevice(dev)
+        if not outs and hasattr(self,"status_pill"):self.statusBar().showMessage(T("No audio output device found"),8000)
+    def audio_error(self,e,msg):
+        self.audio_wanted=False;self.statusBar().showMessage(T("Music playback error")+": "+msg,10000)
+        QMessageBox.warning(self,T("Music playback error"),(msg or str(e))+"\n\n"+(self.p["music"] or self.p["motion"]))
+    def music_state(self,st):
+        playing=st==QMediaPlayer.PlaybackState.PlayingState
+        self.music_btn.setText(T("Pause music") if playing else T("Play music"));self.music_btn.setIcon(icon("x" if playing else "play"))
     def audio_status(self,status):
         if status==QMediaPlayer.MediaStatus.EndOfMedia and self.audio_wanted and flag("repeat"):
             self.audio.setPosition(0);self.audio.play()
@@ -552,8 +572,11 @@ class Studio(QMainWindow):
     def frame(self,f):
         if self.p["motion"] and f.isValid():self.canvas.frame=f.toImage();self.canvas.update()
     def music_toggle(self):
-        if self.audio.playbackState()==QMediaPlayer.PlaybackState.PlayingState:self.audio_wanted=False;self.audio.pause()
-        else:self.audio_wanted=True;self.audio.play()
+        if self.audio.playbackState()==QMediaPlayer.PlaybackState.PlayingState:self.audio_wanted=False;self.audio.pause();return
+        if self.audio.source().isEmpty():
+            QMessageBox.information(self,T("Menu music"),T("Choose menu music first (Media tab)."));return
+        if not QMediaDevices.audioOutputs():QMessageBox.warning(self,T("Menu music"),T("No audio output device found"));return
+        self.pick_audio_device();self.audioout.setMuted(False);self.audio_wanted=True;self.audio.play()
     def sync(self):
         self.loading=True;self.title.setText(self.p["title"]);self.theme.setCurrentIndex(self.p["template"]);self.style.setCurrentIndex(STYLES.index(self.p["style"]))
         self.font.setCurrentFont(QFont(self.p["font"]));self.size.setValue(self.p["fontSize"]);self.shadow.setChecked(self.p["shadow"]);self.duration.setValue(self.p["duration"]);self.format.setCurrentText(self.p["format"])
@@ -781,14 +804,27 @@ class Studio(QMainWindow):
 if __name__=="__main__":
     a=QApplication(sys.argv);a.setStyle("Fusion");w=Studio();a.studio=w;w.show()
     if "--smoke-test" in sys.argv:
-        assert w.render(0).width()==960
-        assert w.findChildren(QTabWidget)
-        w.toggle_preview();assert w.preview and w.preview_btn.isChecked();w.toggle_preview()
-        # edits survive episode changes; inspector cannot push a button off-canvas; overlaps are detected
-        w.set_episodes(["a.mp4"]);w.bs()[0]["label"]="EDIT";w.set_episodes(["a.mp4","b.mp4"]);assert w.bs()[0]["label"]=="EDIT"
-        w.selected=0;w.edit("x",950);b=w.current();assert b["x"]+b["w"]<=960
-        w.bs()[1].update(x=b["x"],y=b["y"]);assert problems(w.p,0)
-        w.p["custom"]=list("ABCD");w.p["layouts"]={};assert len([x for x in buttons(w.p,0) if x["action"].startswith("menu:")])==5
-        assert w.audio.loops()==QMediaPlayer.Loops.Infinite if flag("repeat") else w.audio.loops()==1
+        try:
+            assert w.render(0).width()==960
+            assert w.findChildren(QTabWidget)
+            w.toggle_preview();assert w.preview and w.preview_btn.isChecked();w.toggle_preview()
+            # edits survive episode changes; inspector cannot push a button off-canvas; overlaps are detected
+            w.set_episodes(["a.mp4"]);w.bs()[0]["label"]="EDIT";w.set_episodes(["a.mp4","b.mp4"]);assert w.bs()[0]["label"]=="EDIT"
+            w.selected=0;w.edit("x",950);b=w.current();assert b["x"]+b["w"]<=960
+            w.bs()[1].update(x=b["x"],y=b["y"]);assert problems(w.p,0)
+            w.p["custom"]=list("ABCD");w.p["layouts"]={};assert len([x for x in buttons(w.p,0) if x["action"].startswith("menu:")])==5
+            assert w.audio.loops()==QMediaPlayer.Loops.Infinite if flag("repeat") else w.audio.loops()==1
+            # the bundled Qt media backend must decode music (catches a broken packaged build)
+            song=next(iter(sorted((ROOT/"assets").glob("*.mp3"))),None)
+            if song:
+                from PySide6.QtCore import QEventLoop,QTimer as _T
+                ok=(QMediaPlayer.MediaStatus.LoadedMedia,QMediaPlayer.MediaStatus.BufferedMedia)
+                w.media("music",str(song));loop=QEventLoop();_T.singleShot(8000,loop.quit)
+                w.audio.mediaStatusChanged.connect(lambda st:loop.quit() if st in ok+(QMediaPlayer.MediaStatus.InvalidMedia,) else None)
+                if w.audio.mediaStatus() not in ok:loop.exec()
+                assert w.audio.duration()>0 and w.audio.error()==QMediaPlayer.Error.NoError,(w.audio.mediaStatus(),w.audio.errorString())
+                print("music backend OK",song.name,w.audio.duration())
+        except Exception:
+            import traceback;traceback.print_exc();sys.exit(1)
         sys.exit(0)
     sys.exit(a.exec())

@@ -60,6 +60,12 @@ jobs:
           Copy-Item assets dist/USBMenuStudioPRO/assets -Recurse
           Copy-Item tools dist/USBMenuStudioPRO/tools -Recurse
           Copy-Item README.md, THIRD-PARTY-NOTICES.txt dist/USBMenuStudioPRO/
+      - name: Smoke test the packaged program (UI + music playback backend)
+        run: |
+          $env:QT_QPA_PLATFORM="offscreen"
+          $p = Start-Process dist\USBMenuStudioPRO\USBMenuStudioPRO.exe -ArgumentList "--smoke-test" -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "packaged smoke test timed out" }
+          if ($p.ExitCode -ne 0) { throw "packaged smoke test failed: $($p.ExitCode)" }
       - name: Check packaged program finds its own tools
         run: |
           python -c "import engine,sys; from pathlib import Path; engine.ROOT=Path('dist/USBMenuStudioPRO').resolve(); f,n=engine.check_all(); print('\n'.join(n)); assert len(f)==3 and all('USBMenuStudioPRO' in p for p in f.values()), f"
