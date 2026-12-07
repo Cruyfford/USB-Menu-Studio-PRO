@@ -5,26 +5,82 @@ import xml.etree.ElementTree as ET
 from PIL import Image, ImageDraw
 
 ROOT = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
-def tool(name, custom=""):
+def candidates(name, custom=""):
     suffix = ".exe" if os.name=="nt" else ""
     dirs = [Path(custom)] if custom else []
-    dirs += [ROOT/"tools", ROOT/"tools"/"bin", ROOT]
+    dirs += [ROOT/"tools", ROOT/"tools"/"bin", ROOT/"tool", ROOT/"tool"/"bin", ROOT]
     for key in ("ProgramFiles", "ProgramFiles(x86)"):
         if os.getenv(key):
             d=Path(os.environ[key])/"DVDStyler"
             dirs += [d/"bin", d]
+    seen=set()
     for d in dirs:
         for p in (d/(name+suffix), d/"bin"/(name+suffix)):
-            if p.is_file(): return str(p.resolve())
-    return shutil.which(name) or shutil.which(name+suffix)
+            if p.is_file() and str(p.resolve()).lower() not in seen:
+                p=str(p.resolve());seen.add(p.lower());yield p
+    p=shutil.which(name) or shutil.which(name+suffix)
+    if p and p.lower() not in seen:yield p
+
+def tool(name, custom=""):
+    return next(candidates(name,custom),None)
+
+def launch(args,cwd=None,input_file=None,output_file=None,timeout=None):
+    # PyInstaller's Windows bootloader changes DLL lookup globally. External
+    # DVDStyler programs must use their own libraries, not bundled Qt/Python DLLs.
+    exe=Path(args[0]).resolve()
+    env=os.environ.copy()
+    bundle=str(getattr(sys,"_MEIPASS",""))
+    parts=[p for p in env.get("PATH","").split(os.pathsep) if p and not (bundle and (p.lower().rstrip("\\/")==bundle.lower().rstrip("\\/") or p.lower().startswith(bundle.lower()+os.sep)))]
+    env["PATH"]=os.pathsep.join([str(exe.parent),str(exe.parent/"bin"),str(exe.parent.parent),str(exe.parent.parent/"bin")]+parts)
+    kernel=None
+    if os.name=="nt" and getattr(sys,"frozen",False):
+        import ctypes
+        kernel=ctypes.windll.kernel32
+        kernel.SetDllDirectoryW(None)
+    try:
+        p=subprocess.Popen([str(a) for a in args],cwd=cwd,env=env,stderr=subprocess.PIPE,stdout=output_file if output_file is not None else subprocess.PIPE,stdin=input_file if input_file is not None else subprocess.DEVNULL,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    finally:
+        if kernel is not None:kernel.SetDllDirectoryW(bundle or None)
+    try:
+        out,err=p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill();p.communicate();raise RuntimeError(str(exe)+": timed out")
+    return p.returncode,out or b"",err or b""
+
+def failure(args, code, err, out=b""):
+    unsigned=code & 0xffffffff
+    reasons={0xc0000135:"Missing dependent DLL. Install DVDStyler and use its original bin folder; do not copy only the EXE.",0xc000007b:"Invalid executable or incompatible 32/64-bit DLL.",0xc0000142:"DLL initialization failed.",0xc0000005:"External tool crashed (access violation)."}
+    detail=(err or out).decode(errors="replace")[-6500:].strip()
+    return f"{args[0]}\nExit code: {code} (0x{unsigned:08X})\n"+reasons.get(unsigned,"")+"\n"+(detail or "No diagnostic output from the executable.")
 
 def run(args, cwd=None, input_file=None, output_file=None):
-    kwargs = {"cwd":cwd, "stderr":subprocess.PIPE, "stdout":output_file or subprocess.PIPE,
-              "stdin":input_file, "creationflags":getattr(subprocess,"CREATE_NO_WINDOW",0)}
-    result=subprocess.run([str(a) for a in args], **kwargs)
-    if result.returncode:
-        raise RuntimeError(str(args[0])+": "+result.stderr.decode(errors="replace")[-5000:])
-    return result.stdout
+    code,out,err=launch(args,cwd,input_file,output_file)
+    if code:raise RuntimeError(failure(args,code,err,out))
+    return out
+
+def check_tool(name,custom=""):
+    notes=[]
+    for exe in candidates(name,custom):
+        try:
+            args=[exe,"-version" if name=="ffmpeg" else "-h"]
+            code,out,err=launch(args,timeout=12)
+            info=(out+err).decode(errors="replace")
+            # DVD authoring tools may return 1 for help, but must actually
+            # identify themselves; a loader failure often has empty stderr.
+            if code in (0,1,2) and name.lower() in info.lower():
+                return exe,notes
+            notes.append(failure(args,code,err,out))
+        except Exception as e:notes.append(exe+": "+str(e))
+    if not notes:notes.append(name+": executable not found")
+    return None,notes
+
+def check_all(custom=""):
+    found={};notes=[]
+    for name in ("ffmpeg","spumux","dvdauthor"):
+        path,errors=check_tool(name,custom)
+        if path:found[name]=path;notes.append(name+": OK - "+path)
+        notes.extend(errors)
+    return found,notes
 
 def bounds(b,h):
     x,y,w,ht=[int(b[k]) for k in ("x","y","w","h")]
@@ -49,8 +105,9 @@ def export(project, screens, out, custom="", replace=False, log=print):
     if not out.is_dir(): raise ValueError("Choose an existing USB folder")
     dest=out/"VIDEO_TS"
     if dest.exists() and not replace: raise ValueError("VIDEO_TS exists; choose another folder or enable backup")
-    tools={n:tool(n,custom) for n in ("ffmpeg","spumux","dvdauthor")}
-    if not all(tools.values()): raise ValueError("Missing tools: "+", ".join(n for n,p in tools.items() if not p))
+    tools,notes=check_all(custom)
+    for note in notes:log(note)
+    if len(tools)!=3:raise RuntimeError("Authoring tools failed preflight:\n"+"\n".join(notes))
     ff=tools["ffmpeg"]
     standard=project.get("format","ntsc")
     h=576 if standard=="pal" else 480
@@ -63,8 +120,8 @@ def export(project, screens, out, custom="", replace=False, log=print):
     # Probe audio independently: an MP4 background may itself contain music.
     def probe_audio(path):
         if not path:return False,0
-        p=subprocess.run([ff,"-hide_banner","-i",str(Path(path).resolve())],stdout=subprocess.PIPE,stderr=subprocess.PIPE,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-        info=p.stderr.decode(errors="replace")
+        _,_,err=launch([ff,"-hide_banner","-i",str(Path(path).resolve())],timeout=30)
+        info=err.decode(errors="replace")
         m=re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)",info)
         seconds=(int(m[1])*3600+int(m[2])*60+float(m[3])) if m else 0
         return bool(re.search(r"Stream .*Audio:",info)),seconds
@@ -119,7 +176,8 @@ def export(project, screens, out, custom="", replace=False, log=print):
             args+=vf+["-map",f"{ai}:a:0","-t",str(duration),"-target",target,"-aspect","16:9","-c:a","ac3","-b:a","192k",p+"-raw.mpg"]
             run(args,wd)
             with open(wd/(p+"-raw.mpg"),"rb") as src,open(wd/(p+".mpg"),"wb") as dst:
-                run([tools["spumux"],"-m","dvd",p+".xml"],wd,src,dst)
+                run([tools["spumux"],"-m","dvd","-v","2",p+".xml"],wd,src,dst)
+            if (wd/(p+".mpg")).stat().st_size==0:raise RuntimeError("spumux produced an empty menu stream")
             pgc=el(menus,"pgc",**({"entry":"root"} if i==1 else {}))
             if i==1 and project.get("intro"):command(pgc,"pre",f"if (g1 == 0) {{ g1=1; jump menu {len(screens)+1}; }}")
             el(pgc,"vob",file=p+".mpg")
