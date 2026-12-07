@@ -1,5 +1,5 @@
 """DVD-Video authoring backend. No web server."""
-import os, sys, shutil, subprocess, tempfile, time, json, re, math
+import os, sys, shutil, subprocess, tempfile, time, json, re, math, threading
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from PIL import Image, ImageDraw
@@ -29,6 +29,17 @@ def candidates(name, custom=""):
 def tool(name, custom=""):
     return next(candidates(name,custom),None)
 
+class Cancelled(RuntimeError):pass
+CANCEL=threading.Event()
+_ACTIVE=set();_LOCK=threading.Lock()
+def cancel():
+    """Stop the running export: kill the active external process and refuse new ones."""
+    CANCEL.set()
+    with _LOCK:
+        for p in list(_ACTIVE):
+            try:p.kill()
+            except Exception:pass
+
 def launch(args,cwd=None,input_file=None,output_file=None,timeout=None):
     # PyInstaller's Windows bootloader changes DLL lookup globally. External
     # DVDStyler programs must use their own libraries, not bundled Qt/Python DLLs.
@@ -46,10 +57,13 @@ def launch(args,cwd=None,input_file=None,output_file=None,timeout=None):
         p=subprocess.Popen([str(a) for a in args],cwd=cwd,env=env,stderr=subprocess.PIPE,stdout=output_file if output_file is not None else subprocess.PIPE,stdin=input_file if input_file is not None else subprocess.DEVNULL,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
     finally:
         if kernel is not None:kernel.SetDllDirectoryW(bundle or None)
+    with _LOCK:_ACTIVE.add(p)
     try:
         out,err=p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         p.kill();p.communicate();raise RuntimeError(str(exe)+": timed out")
+    finally:
+        with _LOCK:_ACTIVE.discard(p)
     return p.returncode,out or b"",err or b""
 
 def failure(args, code, err, out=b""):
@@ -59,7 +73,9 @@ def failure(args, code, err, out=b""):
     return f"{args[0]}\nExit code: {code} (0x{unsigned:08X})\n"+reasons.get(unsigned,"")+"\n"+(detail or "No diagnostic output from the executable.")
 
 def run(args, cwd=None, input_file=None, output_file=None):
+    if CANCEL.is_set():raise Cancelled("Cancelled")
     code,out,err=launch(args,cwd,input_file,output_file)
+    if CANCEL.is_set():raise Cancelled("Cancelled")
     if code:raise RuntimeError(failure(args,code,err,out))
     return out
 
@@ -72,7 +88,7 @@ def check_tool(name,custom=""):
             info=(out+err).decode(errors="replace")
             # DVD authoring tools may return 1 for help, but must actually
             # identify themselves; a loader failure often has empty stderr.
-            if code in (0,1,2) and name.lower() in info.lower():
+            if (code & 0xffffffff)<0xC0000000 and name.lower() in info.lower():  # spumux -h exits 255 on Linux builds; Windows crashes are 0xC...
                 if name!="ffmpeg":return exe,notes
                 m=re.search(r"ffmpeg version\s+(?:n|v)?(\d+)\.(\d+)(?:\.(\d+))?",info,re.I)
                 version=tuple(int(x or 0) for x in m.groups()) if m else (0,0,0)
@@ -120,7 +136,42 @@ def make_overlay(path,rects,h,color):
         d.rectangle((x,y,x1-1,y1-1),outline=1,width=3)
     im.save(path,transparency=0,bits=2)
 
-def export(project, screens, out, custom="", replace=False, log=print):
+TEXT_SUBS={"ass","ssa","subrip","srt","mov_text","webvtt","text"}
+def probe(ff,path):
+    """Parse `ffmpeg -i` output: duration and streams (type, n within type, language, codec, default)."""
+    _,_,err=launch([ff,"-hide_banner","-i",str(Path(path).resolve())],timeout=60)
+    info=err.decode(errors="replace")
+    m=re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)",info)
+    seconds=(int(m[1])*3600+int(m[2])*60+float(m[3])) if m else 0
+    streams=[];count={}
+    for line in info.splitlines():
+        m=re.match(r"\s*Stream #\d+:\d+(?:\[\w+\])?(?:\((\w+)\))?:\s*(Video|Audio|Subtitle|Attachment|Data):\s*([\w-]+)",line)
+        if not m:continue
+        kind=m[2].lower();n=count.get(kind,0);count[kind]=n+1
+        streams.append(dict(kind=kind,n=n,lang=(m[1] or "").lower(),codec=m[3].lower(),default="(default)" in line,
+            attached="attached pic" in line))
+    return seconds,streams
+LANG_ALIASES={"ar":"ara","ara":"ara","arabic":"ara","en":"eng","eng":"eng","english":"eng","ja":"jpn","jpn":"jpn","japanese":"jpn"}
+def pick(streams,kind,lang=""):
+    items=[s for s in streams if s["kind"]==kind and not s.get("attached")]
+    if not items:return None
+    want=LANG_ALIASES.get(lang.lower(),lang.lower()) if lang else ""
+    if want:
+        for s in items:
+            if s["lang"] and (s["lang"]==want or LANG_ALIASES.get(s["lang"])==want):return s
+    for s in items:
+        if s["default"]:return s
+    return items[0]
+def has_filter(ff,name):
+    _,out,err=launch([ff,"-hide_banner","-filters"],timeout=30)
+    return re.search(r"\s"+re.escape(name)+r"\s",(out+err).decode(errors="replace")) is not None
+def free_bytes(path):
+    try:return shutil.disk_usage(path).free
+    except OSError:return None
+def gb(n):return f"{n/1024**3:.1f} GB"
+
+def export(project, screens, out, custom="", replace=False, log=print, progress=None):
+    CANCEL.clear()
     eps=project["episodes"]
     if not 1<=len(eps)<=99 or not screens: raise ValueError("Add 1–99 episodes and at least one menu")
     out=Path(out).resolve()
@@ -158,20 +209,56 @@ def export(project, screens, out, custom="", replace=False, log=print):
     else:
         audio_length=0
     if music and project.get("fullTrack",True) and audio_length>0:
-        duration=max(1,math.ceil(audio_length))
+        duration=max(5,min(600,math.ceil(audio_length)))
     log(f"Menu cycle: {duration} seconds; audio: {Path(music).name if music else 'silent'}")
     def el(parent,tag,**attrs): return ET.SubElement(parent,tag,{k:str(v) for k,v in attrs.items()})
     def command(parent,tag,txt,**attrs): el(parent,tag,**attrs).text=txt
-    def encode_video(src,dst,wd):
-        run([ff,"-y","-hide_banner","-loglevel","error","-i",str(Path(src).resolve()),"-map","0:v:0","-map","0:a:0?","-vf",dvd_scale(h),"-target",target,"-aspect","16:9","-c:a","ac3","-ac","2",dst],wd)
-    with tempfile.TemporaryDirectory(prefix="USBStudio-") as wd:
+    sub_mode=project.get("subMode","burn")
+    can_ass=None
+    def encode_video(src,dst,wd,tag):
+        nonlocal can_ass
+        src=str(Path(src).resolve());_,streams=probe(ff,src)
+        a=pick(streams,"audio",project.get("audioLang",""))
+        args=[ff,"-y","-hide_banner","-loglevel","error","-i",src]
+        s=pick(streams,"subtitle",project.get("subLang","ara")) if sub_mode=="burn" else None
+        vf=dvd_scale(h);vmap=["-map","0:v:0"]
+        if s and s["codec"] in TEXT_SUBS:
+            if can_ass is None:can_ass=has_filter(ff,"subtitles")
+            if not can_ass:log("Warning: this FFmpeg has no libass; subtitles skipped");s=None
+            else:
+                fonts=Path(wd)/f"fonts-{tag}";fonts.mkdir(exist_ok=True)
+                launch([ff,"-hide_banner","-loglevel","quiet","-dump_attachment:t","","-i",src],cwd=fonts,timeout=120)  # embedded MKV fonts
+                run([ff,"-y","-hide_banner","-loglevel","error","-i",src,"-map",f"0:s:{s['n']}","-c:s","ass",f"sub-{tag}.ass"],wd)
+                vf=f"subtitles=sub-{tag}.ass:fontsdir=fonts-{tag},"+vf
+        elif s:
+            vf=None;vmap=["-filter_complex",f"[0:v:0][0:s:{s['n']}]overlay=(W-w)/2:H-h:eof_action=pass,{dvd_scale(h)}[v]","-map","[v]"]
+        if s:log(f"  subtitles: track {s['n']+1} {s['lang'] or ''} ({s['codec']}) burned in")
+        if a:log(f"  audio: track {a['n']+1} {a['lang'] or ''}")
+        args+=vmap+(["-map",f"0:a:{a['n']}"] if a else [])+(["-vf",vf] if vf else [])
+        run(args+["-target",target,"-aspect","16:9","-c:a","ac3","-ac","2","-b:a","192k",dst],wd)
+    # Disk space: DVD MPEG-2 at about 6.2 Mbit/s. Temp holds encoded streams + authored DVD.
+    total_seconds=duration*len(screens)
+    for ep in eps:total_seconds+=probe(ff,ep)[0] or 1800
+    if project.get("intro"):total_seconds+=probe(ff,project["intro"])[0] or 60
+    estimate=int(total_seconds*6.4e6/8)
+    work=project.get("workdir") or tempfile.gettempdir()
+    if not Path(work).is_dir():raise ValueError("Working folder does not exist: "+work)
+    fw,fo=free_bytes(work),free_bytes(out)
+    log(f"Estimated DVD size: {gb(estimate)}")
+    if fw is not None and fw<estimate*2.1:raise ValueError(f"Not enough free space in working folder {work}: need about {gb(estimate*2.1)}, free {gb(fw)}")
+    if fo is not None and fo<estimate*1.05:raise ValueError(f"Not enough free space on USB: need about {gb(estimate*1.05)}, free {gb(fo)}")
+    steps=len(screens)+len(eps)+(1 if project.get("intro") else 0)+2;step=[0]
+    def advance(label):
+        step[0]+=1;log(label)
+        if progress:progress(step[0],steps)
+    with tempfile.TemporaryDirectory(prefix="USBStudio-",dir=work) as wd:
         wd=Path(wd)
         xml=ET.Element("dvdauthor",dest="dvd",format=standard)
         vm=el(xml,"vmgm");command(vm,"fpc","jump titleset 1 menu entry root;")
         ts=el(xml,"titleset"); menus=el(ts,"menus")
         el(menus,"video",format=standard,aspect="16:9");el(menus,"audio",format="ac3")
         for i,s in enumerate(screens,1):
-            log(f"Rendering menu {i}/{len(screens)}")
+            advance(f"Rendering menu {i}/{len(screens)}")
             p=f"menu{i}"; buttons=s["buttons"]
             if not 1<=len(buttons)<=36: raise ValueError("Each menu needs 1–36 buttons")
             rects=[bounds(b,h) for b in buttons]
@@ -213,17 +300,17 @@ def export(project, screens, out, custom="", replace=False, log=print):
                 command(pgc,"button",txt,name=f"b{j}")
             command(pgc,"post",f"jump menu {i};")
         if project.get("intro"):
-            log("Encoding intro")
-            encode_video(project["intro"],"intro.mpg",wd)
+            advance("Encoding intro")
+            encode_video(project["intro"],"intro.mpg",wd,"intro")
             pgc=el(menus,"pgc");el(pgc,"vob",file="intro.mpg");command(pgc,"post","jump menu 1;")
         titles=el(ts,"titles");el(titles,"video",format=standard,aspect="16:9");el(titles,"audio",format="ac3")
         for i,ep in enumerate(eps,1):
-            log(f"Encoding episode {i}/{len(eps)}")
-            encode_video(ep,f"title{i}.mpg",wd)
+            advance(f"Encoding episode {i}/{len(eps)}: {Path(ep).name}")
+            encode_video(ep,f"title{i}.mpg",wd,str(i))
             pgc=el(titles,"pgc");el(pgc,"vob",file=f"title{i}.mpg")
             command(pgc,"post",(f"if (g0 == 1) jump title {i+1}; " if i<len(eps) else "")+"g0=0; call menu entry root;")
         ET.ElementTree(xml).write(wd/"dvd.xml",encoding="utf-8")
-        log("Authoring DVD navigation ("+standard.upper()+")")
+        advance("Authoring DVD navigation ("+standard.upper()+")")
         try:
             run([tools["dvdauthor"],"-x","dvd.xml"],wd)
         except Exception:
@@ -232,6 +319,8 @@ def export(project, screens, out, custom="", replace=False, log=print):
             raise
         src=wd/"dvd"/"VIDEO_TS"
         if not (src/"VIDEO_TS.IFO").is_file(): raise RuntimeError("DVD authoring did not produce IFO")
+        advance("Copying to USB")
+        if CANCEL.is_set():raise Cancelled("Cancelled")
         stage=out/(".USBStudio-"+str(time.time_ns()))
         backup=None
         try:

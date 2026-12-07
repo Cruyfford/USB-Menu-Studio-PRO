@@ -1,10 +1,10 @@
-import sys, os, json, copy, math, tempfile, webbrowser, urllib.parse
+import sys, os, json, copy, math, tempfile, webbrowser, urllib.parse, hashlib
 from pathlib import Path
 from PySide6.QtCore import Qt, QRectF, QUrl, QThread, Signal, QBuffer, QIODevice, QSize
 from PySide6.QtGui import QColor, QPainter, QPen, QFont, QImage, QLinearGradient, QRadialGradient, QAction, QDesktopServices
 from PySide6.QtWidgets import *
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
-from engine import ROOT, tool, export, run, check_all
+from engine import ROOT, tool, export, run, check_all, probe, cancel as cancel_export, Cancelled
 from localization import T, lang, prefs, flag
 
 THEMES=[
@@ -27,8 +27,44 @@ def button(label,x,y,w,h,action,icon=""):
 def fresh():
     return dict(title="DRAGON BALL Z",template=0,bg="#1b1227",accent="#ff903a",text="#fff4dc",style="comic",
         font="Segoe UI",fontSize=28,shadow=True,highlight="#ffd62d",pressed="#ff641e",background="",motion="",music="",intro="",
-        duration=30,format="ntsc",episodes=[],custom=[],layouts={},thumbs={})
-def pages(p):return 1+max(1,math.ceil(len(p["episodes"])/8))+len(p["custom"])
+        duration=30,format="ntsc",episodes=[],custom=[],layouts={},thumbs={},audioLang="ara",subMode="burn",subLang="ara")
+def epages(p):return max(1,math.ceil(len(p["episodes"])/8))
+def pages(p):return 1+epages(p)+len(p["custom"])
+def ep_label(p,k):
+    """Short button label: drop the name prefix shared by all episodes (e.g. 'Dragon Ball Z - Episode ')."""
+    stems=[Path(x).stem for x in p["episodes"]];stem=stems[k-1]
+    if len(stems)>1:
+        pre=os.path.commonprefix(stems)
+        cut=max(pre.rfind(" "),pre.rfind("-"),pre.rfind("_"),pre.rfind("."))+1 if pre else 0
+        rest=stem[cut:].strip(" -_.")
+        stem="" if rest.isdigit() and int(rest)==k else rest
+    return f"{k:02d}  {stem[:18]}".strip()
+def remap_layouts(p,page_map,episode_map=None,keep_episode_pages=False,old_n=None):
+    """Keep user edits when pages/episodes change: drop regenerated episode pages, re-point menu/episode links."""
+    old_n=epages(p) if old_n is None else old_n;new={}
+    def fix(b):
+        a=b["action"]
+        if a.startswith("menu:"):
+            t=page_map(int(a[5:])-1);b["action"]=f"menu:{(t if t is not None else 0)+1}"
+        elif a.startswith("episode:") and episode_map:
+            k=episode_map(int(a[8:]));b["action"]=f"episode:{k}" if k else "all"
+    for key,layout in p["layouts"].items():
+        i=int(key)
+        if 1<=i<=old_n and not keep_episode_pages:continue
+        t=page_map(i)
+        if t is None:continue
+        for b in layout:fix(b)
+        new[str(t)]=layout
+    p["layouts"]=new
+def problems(p,i):
+    """Overlapping or off-canvas buttons on page i (DVD players cannot use them)."""
+    bs=buttons(p,i);bad=set()
+    for j,a in enumerate(bs):
+        if a["x"]<0 or a["y"]<0 or a["x"]+a["w"]>960 or a["y"]+a["h"]>540:bad.add(j)
+        for k in range(j):
+            b=bs[k]
+            if a["x"]<b["x"]+b["w"] and b["x"]<a["x"]+a["w"] and a["y"]<b["y"]+b["h"] and b["y"]<a["y"]+a["h"]:bad|={j,k}
+    return bad
 def page_name(p,i):
     if i==0:return "Main menu"
     n=max(1,math.ceil(len(p["episodes"])/8))
@@ -42,14 +78,15 @@ def defaults(p,i):
         else:
             x=70 if layout=="left" else 535
             bs=[button("Play All",x,220,350,65,"all","▶"),button("Episode Selection",x,305,350,65,"menu:2","▣")]
-        for j,name in enumerate(p["custom"][:3]):
-            bs.append(button(name,70+j*280,475,260,45,f"menu:{n+2+j}"))
+        m=min(len(p["custom"]),6);w=(840-(m-1)*12)//m if m else 0
+        for j,name in enumerate(p["custom"][:6]):
+            bs.append(button(name,60+j*(w+12),475,w,45,f"menu:{n+2+j}"))
         return bs
     if i>n:return [button("Main menu",60,460,230,55,"menu:1","⌂")]
     bs=[]
     for j,path in enumerate(p["episodes"][(i-1)*8:i*8]):
         k=(i-1)*8+j+1
-        b=button(f"{k:02d}  {Path(path).stem[:19]}",40+(j%4)*225,110+(j//4)*155,205,130,f"episode:{k}")
+        b=button(ep_label(p,k),40+(j%4)*225,110+(j//4)*155,205,130,f"episode:{k}")
         b["image"]=p["thumbs"].get(path,"");bs.append(b)
     bs.append(button("Main menu",40,460,220,50,"menu:1","⌂"))
     if i>1:bs.append(button("Previous",300,460,170,50,f"menu:{i}","◀"))
@@ -100,6 +137,8 @@ def draw(q,p,i,selected=-1,frame=None,exporting=False):
         if p["shadow"]:
             q.setPen(QColor(0,0,0,150));q.drawText(tr.translated(2,2),Qt.AlignmentFlag.AlignCenter,text)
         q.setPen(fg);q.drawText(tr,Qt.AlignmentFlag.AlignCenter,text)
+        if not exporting and j in problems(p,i):
+            q.setBrush(Qt.BrushStyle.NoBrush);q.setPen(QPen(QColor("#ff4d5e"),3,Qt.PenStyle.DashLine));q.drawRect(r.adjusted(-3,-3,3,3))
         if j==selected and not exporting:
             q.setBrush(Qt.BrushStyle.NoBrush);q.setPen(QPen(color(p["highlight"]),4));q.drawRect(r)
 class Canvas(QWidget):
@@ -135,11 +174,12 @@ class Canvas(QWidget):
         elif e.key() in (Qt.Key.Key_Return,Qt.Key.Key_Enter):self.owner.activate()
         else:super().keyPressEvent(e)
 class Worker(QThread):
-    log=Signal(str);done=Signal(str)
+    log=Signal(str);done=Signal(str);step=Signal(int,int)
     def __init__(self,p,s,out,custom,replace,tmp):
         super().__init__();self.args=(p,s,out,custom,replace);self.tmp=tmp
     def run(self):
-        try:export(*self.args,log=self.log.emit);self.done.emit("")
+        try:export(*self.args,log=self.log.emit,progress=self.step.emit);self.done.emit("")
+        except Cancelled:self.done.emit("__cancelled__")
         except Exception as e:self.done.emit(str(e))
         finally:self.tmp.cleanup()
 ICON_PATHS={
@@ -343,7 +383,7 @@ class Studio(QMainWindow):
         # ----- Episodes tab -----
         ep=card(T("02 / EPISODES"),episodes_layout)
         self.ep_count=QLabel("0");self.ep_count.setObjectName("Pill")
-        self.list=QListWidget();self.list.setMinimumHeight(300);self.list.setAlternatingRowColors(False);ep.addRow(self.list)
+        self.list=QListWidget();self.list.setMinimumHeight(300);self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection);self.list.setAlternatingRowColors(False);ep.addRow(self.list)
         h=QHBoxLayout();h.setSpacing(6)
         add=QPushButton(icon("plus","#ffffff"),T("Add videos"));add.setObjectName("Primary");add.clicked.connect(self.add_episodes);h.addWidget(add,1)
         for ic,tip,fn,obj in [("up","Move up",lambda:self.move_episode(-1),"IconBtn"),("down","Move down",lambda:self.move_episode(1),"IconBtn"),("trash","Remove selected",self.remove_episode,"Danger")]:
@@ -395,10 +435,26 @@ class Studio(QMainWindow):
         self.tools=QLineEdit();self.tools.setPlaceholderText(T("Auto-detect"));self.tools.addAction(icon("tool","#6f7b90"),QLineEdit.ActionPosition.LeadingPosition)
         b=QPushButton(icon("folder"),"");b.setObjectName("IconBtn");b.setToolTip(T("Browse"));c=QPushButton(T("Check"));h=QHBoxLayout();h.setSpacing(6);h.addWidget(self.tools,1);h.addWidget(b);h.addWidget(c);build.addRow(label(T("Tools folder")),h);b.clicked.connect(lambda:self.choose_folder(self.tools));c.clicked.connect(self.check_tools)
         self.replace=QCheckBox(T("Back up existing VIDEO_TS"));build.addRow(self.replace)
-        self.build=QPushButton(icon("usb","#ffffff"),T("CREATE DVD MENU ON USB"));self.build.setObjectName("Primary");self.build.setMinimumHeight(44);self.build.setCursor(Qt.CursorShape.PointingHandCursor);self.build.clicked.connect(self.start_export);build.addRow(self.build)
+        langs=[(T("Default track"),""),("العربية / Arabic","ara"),("English","eng"),("日本語 / Japanese","jpn")]
+        self.audio_lang=QComboBox();self.sub_lang=QComboBox()
+        for n,code in langs:self.audio_lang.addItem(n,code);self.sub_lang.addItem(n,code)
+        self.sub_burn=QCheckBox(T("Burn subtitles into the video (MKV/MP4)"))
+        h=QHBoxLayout();h.setSpacing(10)
+        v1=QVBoxLayout();v1.setSpacing(6);v1.addWidget(label(T("Audio language")));v1.addWidget(self.audio_lang)
+        v2=QVBoxLayout();v2.setSpacing(6);v2.addWidget(label(T("Subtitle language")));v2.addWidget(self.sub_lang)
+        h.addLayout(v1,1);h.addLayout(v2,1);build.addRow(self.sub_burn);build.addRow(h)
+        self.audio_lang.currentIndexChanged.connect(lambda _:self.setp("audioLang",self.audio_lang.currentData()))
+        self.sub_lang.currentIndexChanged.connect(lambda _:self.setp("subLang",self.sub_lang.currentData()))
+        self.sub_burn.toggled.connect(lambda v:(self.setp("subMode","burn" if v else "off"),self.sub_lang.setEnabled(v)))
+        self.build=QPushButton(icon("usb","#ffffff"),T("CREATE DVD MENU ON USB"));self.build.setObjectName("Primary");self.build.setMinimumHeight(44);self.build.setCursor(Qt.CursorShape.PointingHandCursor);self.build.clicked.connect(self.start_export)
+        self.cancel_btn=QPushButton(icon("x"),T("Cancel"));self.cancel_btn.setObjectName("Danger");self.cancel_btn.setMinimumHeight(44);self.cancel_btn.setVisible(False);self.cancel_btn.clicked.connect(self.cancel)
+        build.addRow(self.build);build.addRow(self.cancel_btn)
         self.progress=QProgressBar();self.progress.setRange(0,1);self.progress.setValue(0);self.progress.setTextVisible(False);build.addRow(self.progress)
         f=card(T("Log"),build_layout)
         self.log=QPlainTextEdit();self.log.setReadOnly(True);self.log.setMinimumHeight(180);self.log.setPlaceholderText("—");f.addRow(self.log);build_layout.addStretch()
+        for c in self.findChildren(QComboBox):
+            c.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon);c.setMinimumContentsLength(4)
+        for e in self.findChildren(QLineEdit):e.setMinimumWidth(60)
         # ---------- status bar ----------
         self.status_pill=QLabel(T("Ready"));self.status_pill.setObjectName("Muted");self.statusBar().addPermanentWidget(self.status_pill)
         self.video=QMediaPlayer(self);self.sink=QVideoSink(self);self.video.setVideoSink(self.sink);self.video.setLoops(QMediaPlayer.Loops.Infinite);self.sink.videoFrameChanged.connect(self.frame)
@@ -429,7 +485,7 @@ class Studio(QMainWindow):
             elif ext in (".mp3",".wav",".aac",".m4a",".ogg"):self.media("music",p)
             elif ext==".gif":self.media("motion",p)
             elif ext in (".mp4",".mkv",".avi",".mov",".mpeg",".mpg",".vob",".webm",".ts"):vids.append(p)
-        if vids:self.p["episodes"]=(self.p["episodes"]+vids)[:99];self.reset_episodes()
+        if vids:self.set_episodes(self.p["episodes"]+vids)
     def ui_page(self,i):
         n=max(1,math.ceil(len(self.p["episodes"])/8))
         return T("Main menu") if i==0 else T("Episodes")+" "+str(i) if i<=n else page_name(self.p,i)
@@ -444,12 +500,12 @@ class Studio(QMainWindow):
         va=QCheckBox(T("Use video audio if no music"));va.setChecked(self.p.get("videoAudio",True));f.addRow(va)
         fmt=QComboBox();fmt.addItems(["ntsc","pal"]);fmt.setCurrentText(prefs().value("format","ntsc",type=str));f.addRow(T("Default DVD format"),fmt)
         fields={}
-        for key,title,initial in [("output","Default output folder",self.out.text()),("tools","Tools folder",self.tools.text())]:
+        for key,title,initial in [("output","Default output folder",self.out.text()),("workdir","Working folder (temporary files)",prefs().value("workdir","",type=str)),("tools","Tools folder",self.tools.text())]:
             field=QLineEdit(initial);b=QPushButton(T("Browse"));h=QHBoxLayout();h.addWidget(field);h.addWidget(b);b.clicked.connect(lambda _,v=field:self.choose_folder(v));f.addRow(T(title),h);fields[key]=field
         h=QHBoxLayout();save=QPushButton(T("Save settings"));save.setObjectName("Primary");cancel=QPushButton(T("Cancel"));h.addStretch();h.addWidget(save);h.addWidget(cancel);f.addRow(h);save.clicked.connect(d.accept);cancel.clicked.connect(d.reject)
         if not d.exec():return
         old=lang();q=prefs()
-        for k,v in {"language":language.currentData(),"volume":volume.value(),"repeat":repeat.isChecked(),"autoplay":auto.isChecked(),"fullTrack":full.isChecked(),"videoAudio":va.isChecked(),"format":fmt.currentText(),"output":fields["output"].text(),"tools":fields["tools"].text()}.items():q.setValue(k,v)
+        for k,v in {"language":language.currentData(),"volume":volume.value(),"repeat":repeat.isChecked(),"autoplay":auto.isChecked(),"fullTrack":full.isChecked(),"videoAudio":va.isChecked(),"format":fmt.currentText(),"output":fields["output"].text(),"workdir":fields["workdir"].text(),"tools":fields["tools"].text()}.items():q.setValue(k,v)
         q.sync();self.p["fullTrack"]=full.isChecked();self.p["videoAudio"]=va.isChecked()
         if old!=lang():
             w=Studio();w.p=copy.deepcopy(self.p);w.page=self.page;w.selected=self.selected;w.sync();w.show();QApplication.instance().studio=w
@@ -470,7 +526,14 @@ class Studio(QMainWindow):
     def setp(self,k,v):
         if not self.loading:self.p[k]=v;self.canvas.update()
     def edit(self,k,v):
-        if not self.loading and self.current() is not None and v is not None:self.current()[k]=v;self.canvas.update()
+        b=self.current()
+        if self.loading or b is None or v is None:return
+        b[k]=v
+        if k in ("x","y","w","h"):
+            # keep the button inside the 960x540 canvas
+            b["w"]=min(b["w"],960);b["h"]=min(b["h"],540);b["x"]=max(0,min(b["x"],960-b["w"]));b["y"]=max(0,min(b["y"],540-b["h"]))
+            if b[k]!=v:self.props()
+        self.canvas.update();self.update_info()
     def apply_theme(self,i):
         if self.loading or i<0:return
         _,bg,ac,st,_=THEMES[i];self.p.update(template=i,bg=bg,accent=ac,style=st);self.p["layouts"].pop("0",None);self.sync()
@@ -496,6 +559,8 @@ class Studio(QMainWindow):
         self.font.setCurrentFont(QFont(self.p["font"]));self.size.setValue(self.p["fontSize"]);self.shadow.setChecked(self.p["shadow"]);self.duration.setValue(self.p["duration"]);self.format.setCurrentText(self.p["format"])
         for k in ("bg","accent","text","highlight","pressed"):self.controls[k].setToolTip(self.p[k].upper());self.controls[k].setStyleSheet("background:"+self.p[k])
         for k in ("background","motion","music","intro"):self.controls[k].setText(self.p[k])
+        self.audio_lang.setCurrentIndex(max(0,self.audio_lang.findData(self.p.get("audioLang",""))));self.sub_lang.setCurrentIndex(max(0,self.sub_lang.findData(self.p.get("subLang",""))))
+        self.sub_burn.setChecked(self.p.get("subMode","burn")=="burn");self.sub_lang.setEnabled(self.sub_burn.isChecked())
         self.list.clear()
         for n,path in enumerate(self.p["episodes"],1):
             it=QListWidgetItem(icon("film","#6f7b90"),f"{n:02d}   {Path(path).name}");it.setToolTip(path);self.list.addItem(it)
@@ -526,25 +591,44 @@ class Studio(QMainWindow):
         elif a.startswith("episode:") or a=="all":self.statusBar().showMessage(T("Playback action")+": "+a,3000)
     def add_episodes(self):
         p,_=QFileDialog.getOpenFileNames(self,T("Add episodes"),"","Video (*.mp4 *.mkv *.avi *.mov *.mpeg *.mpg *.vob *.webm *.ts);;All files (*)")
-        if p:self.p["episodes"]=(self.p["episodes"]+p)[:99];self.reset_episodes()
-    def reset_episodes(self):
-        self.p["layouts"]={};self.page=0;self.selected=0;self.sync()
+        if p:self.set_episodes(self.p["episodes"]+p)
+    def set_episodes(self,new):
+        """Change the episode list while keeping edits on the main and custom menus."""
+        old=list(self.p["episodes"]);old_n=epages(self.p);self.p["episodes"]=list(dict.fromkeys(new))[:99];new_n=epages(self.p)
+        def page_map(i):return i if i==0 else min(i,new_n) if i<=old_n else i-old_n+new_n
+        def ep_map(k):
+            path=old[k-1] if 0<k<=len(old) else None
+            return self.p["episodes"].index(path)+1 if path in self.p["episodes"] else None
+        remap_layouts(self.p,page_map,ep_map,old_n=old_n)
+        self.page=0 if self.page<=old_n else page_map(self.page);self.selected=0;self.sync()
+    def reset_episodes(self):self.set_episodes(self.p["episodes"])
     def remove_episode(self):
-        i=self.list.currentRow()
-        if i>=0:self.p["episodes"].pop(i);self.reset_episodes()
+        rows=sorted({i.row() for i in self.list.selectedIndexes()} or ({self.list.currentRow()}-{-1}))
+        if rows:self.set_episodes([x for n,x in enumerate(self.p["episodes"]) if n not in rows])
     def move_episode(self,d):
         i=self.list.currentRow();j=i+d
         if i>=0 and 0<=j<len(self.p["episodes"]):
-            a=self.p["episodes"];a[i],a[j]=a[j],a[i];self.reset_episodes();self.list.setCurrentRow(j)
+            a=list(self.p["episodes"]);a[i],a[j]=a[j],a[i];self.set_episodes(a);self.list.setCurrentRow(j)
     def add_page(self):
         name,ok=QInputDialog.getText(self,T("Custom menu"),T("Menu name"))
-        if ok and name:self.p["custom"].append(name);self.p["layouts"].pop("0",None);self.page=pages(self.p)-1;self.selected=0;self.sync()
+        if not(ok and name):return
+        self.p["custom"].append(name);target=pages(self.p)-1
+        main=self.p["layouts"].get("0")
+        if main is not None and len(main)<36:
+            # link the new menu from the main menu without wiping its edits
+            free=[y for y in (475,410,345,280,215,150) if not any(b["y"]<y+45 and y<b["y"]+b["h"] and b["x"]<260+20 for b in main)]
+            main.append(button(name,20,free[0] if free else 20,240,45,f"menu:{target+1}"))
+        self.page=target;self.selected=0;self.sync()
     def delete_page(self):
-        n=1+max(1,math.ceil(len(self.p["episodes"])/8))
+        n=1+epages(self.p)
         if self.page<n:
             QMessageBox.information(self,T("Delete menu"),T("Only custom menus can be deleted."));return
-        if QMessageBox.question(self,T("Delete menu"),T("Delete this custom menu and reset menu links?"))!=QMessageBox.StandardButton.Yes:return
-        self.p["custom"].pop(self.page-n);self.p["layouts"]={};self.page=0;self.selected=0;self.sync()
+        if QMessageBox.question(self,T("Delete menu"),T("Delete this custom menu? Buttons that opened it will go to the main menu."))!=QMessageBox.StandardButton.Yes:return
+        d=self.page;self.p["custom"].pop(d-n)
+        for key,layout in list(self.p["layouts"].items()):
+            if key!=str(d):self.p["layouts"][key]=[b for b in layout if b["action"]!=f"menu:{d+1}" or key not in ("0",)]
+        remap_layouts(self.p,lambda i:None if i==d else i if i<d else i-1,keep_episode_pages=True)
+        self.page=0;self.selected=0;self.sync()
     def reset_page(self):self.p["layouts"].pop(str(self.page),None);self.selected=0;self.props();self.canvas.update()
     def add_button(self):
         if len(self.bs())>=36:return
@@ -560,7 +644,12 @@ class Studio(QMainWindow):
         path,_=QFileDialog.getOpenFileName(self,T("Open project"),"","Project (*.json)")
         if path:
             try:
-                p=fresh();p.update(json.loads(Path(path).read_text(encoding="utf-8")));self.p=p;self.page=0;self.selected=0;self.sync();self.media("motion",p["motion"]);self.media("music",p["music"])
+                p=fresh();p.update(json.loads(Path(path).read_text(encoding="utf-8")))
+                missing=[x for x in p["episodes"]+[p[k] for k in ("background","motion","music","intro")] if x and not Path(x).is_file()]
+                for k in ("background","motion","music","intro"):
+                    if p[k] in missing:p[k]=""
+                self.p=p;self.page=0;self.selected=0;self.sync();self.media("motion",p["motion"]);self.media("music",p["music"])
+                if missing:QMessageBox.warning(self,T("Open project"),T("These files were not found:")+"\n\n"+"\n".join(missing[:15])+("\n…" if len(missing)>15 else ""))
             except Exception as e:QMessageBox.warning(self,T("Open"),str(e))
     def save(self):
         path,_=QFileDialog.getSaveFileName(self,T("Save project"),"USBMenuStudio.project.json","Project (*.json)")
@@ -636,11 +725,18 @@ class Studio(QMainWindow):
         ff=tool("ffmpeg",self.tools.text())
         if not ff:QMessageBox.warning(self,T("Thumbnails"),T("FFmpeg not found"));return
         root=Path.home()/".usb-menu-studio"/"thumbs";root.mkdir(parents=True,exist_ok=True)
-        import hashlib
-        for path in self.p["episodes"]:
-            dest=root/(hashlib.sha256(path.encode()).hexdigest()[:20]+".jpg")
-            try:run([ff,"-y","-loglevel","error","-ss","1","-i",path,"-frames:v","1","-vf","scale=320:-2",str(dest)]);self.p["thumbs"][path]=str(dest)
-            except Exception:pass
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            for n,path in enumerate(self.p["episodes"],1):
+                self.statusBar().showMessage(f"{T('Thumbnails')} {n}/{len(self.p['episodes'])}");QApplication.processEvents()
+                dest=root/(hashlib.sha256(path.encode()).hexdigest()[:20]+".jpg")
+                try:seconds=probe(ff,path)[0]
+                except Exception:seconds=0
+                for at in ([max(1,seconds*0.15)] if seconds>10 else [])+[1,0]:
+                    try:run([ff,"-y","-loglevel","error","-ss",f"{at:.1f}","-i",path,"-frames:v","1","-vf","scale=320:-2",str(dest)])
+                    except Exception:continue
+                    if dest.is_file():self.p["thumbs"][path]=str(dest);break
+        finally:QApplication.restoreOverrideCursor();self.statusBar().clearMessage()
         for i in range(1,1+max(1,math.ceil(len(self.p["episodes"])/8))):
             for b in buttons(self.p,i):
                 if b["action"].startswith("episode:"):
@@ -649,19 +745,38 @@ class Studio(QMainWindow):
     def start_export(self):
         if self.worker and self.worker.isRunning():return
         if not self.out.text() or not self.p["episodes"]:QMessageBox.warning(self,T("Export"),T("Choose USB folder and add videos."));return
+        bad=[self.ui_page(i) for i in range(pages(self.p)) if problems(self.p,i)]
+        if bad:
+            QMessageBox.warning(self,T("Export"),T("Some buttons overlap or leave the screen (red dashed outline). Fix them on:")+"\n\n"+"\n".join(bad))
+            self.pagebox.setCurrentIndex([self.ui_page(i) for i in range(pages(self.p))].index(bad[0]));return
+        missing=[x for x in self.p["episodes"] if not Path(x).is_file()]
+        if missing:QMessageBox.warning(self,T("Export"),T("These files were not found:")+"\n\n"+"\n".join(missing[:15]));return
+        self.p["workdir"]=prefs().value("workdir","",type=str)
         tmp=tempfile.TemporaryDirectory();screens=[]
         for i in range(pages(self.p)):
             p=str(Path(tmp.name)/f"menu{i}.png");self.render(i,True).save(p);screens.append(dict(png=p,buttons=copy.deepcopy(buttons(self.p,i))))
-        self.log.clear();self.build.setEnabled(False);self.progress.setRange(0,0);self.status_pill.setText(T("Exporting…"));self.worker=Worker(copy.deepcopy(self.p),screens,self.out.text(),self.tools.text(),self.replace.isChecked(),tmp)
-        self.worker.log.connect(self.log.appendPlainText);self.worker.done.connect(self.finished);self.worker.start()
+        self.log.clear();self.build.setEnabled(False);self.build.setVisible(False);self.cancel_btn.setVisible(True);self.cancel_btn.setEnabled(True);self.progress.setRange(0,0);self.status_pill.setText(T("Exporting…"));self.worker=Worker(copy.deepcopy(self.p),screens,self.out.text(),self.tools.text(),self.replace.isChecked(),tmp)
+        self.worker.log.connect(self.log.appendPlainText);self.worker.step.connect(self.on_step);self.worker.done.connect(self.finished);self.worker.start()
+    def on_step(self,a,b):
+        self.progress.setRange(0,b);self.progress.setValue(a-1);self.status_pill.setText(f"{T('Exporting…')} {a}/{b}")
+    def cancel(self):
+        if self.worker and self.worker.isRunning():
+            self.cancel_btn.setEnabled(False);self.status_pill.setText(T("Cancelling…"));cancel_export()
     def finished(self,e):
-        self.build.setEnabled(True);self.progress.setRange(0,1);self.progress.setValue(0 if e else 1);self.status_pill.setText(T("Export failed") if e else T("Export complete"))
+        self.build.setEnabled(True);self.build.setVisible(True);self.cancel_btn.setVisible(False)
+        if e=="__cancelled__":
+            self.progress.setRange(0,1);self.progress.setValue(0);self.status_pill.setText(T("Cancelled"));self.log.appendPlainText(T("Cancelled"));return
+        self.progress.setRange(0,1);self.progress.setValue(0 if e else 1);self.status_pill.setText(T("Export failed") if e else T("Export complete"))
         if e:
             self.log.appendPlainText(e);self.save_diagnostics()
             box=QMessageBox(self);box.setIcon(QMessageBox.Icon.Warning);box.setWindowTitle(T("Export failed"));box.setText(e.splitlines()[0]+"\n"+ "\n".join(e.splitlines()[-5:])[:650]);box.setDetailedText(e);box.setInformativeText("Log: "+str(Path.home()/".usb-menu-studio"/"export-log.txt"));box.exec()
         else:self.save_diagnostics();QMessageBox.information(self,T("Export complete"),T("VIDEO_TS created on USB."))
     def closeEvent(self,e):
-        if self.worker and self.worker.isRunning():QMessageBox.warning(self,T("Export"),T("Wait for current export to finish before closing."));e.ignore()
+        if self.worker and self.worker.isRunning():
+            if QMessageBox.question(self,T("Export"),T("An export is running. Cancel it and close?"))==QMessageBox.StandardButton.Yes:
+                cancel_export();self.worker.wait(15000)
+                if not self.worker.isRunning():e.accept();return
+            e.ignore()
         else:e.accept()
 if __name__=="__main__":
     a=QApplication(sys.argv);a.setStyle("Fusion");w=Studio();a.studio=w;w.show()
@@ -669,6 +784,11 @@ if __name__=="__main__":
         assert w.render(0).width()==960
         assert w.findChildren(QTabWidget)
         w.toggle_preview();assert w.preview and w.preview_btn.isChecked();w.toggle_preview()
+        # edits survive episode changes; inspector cannot push a button off-canvas; overlaps are detected
+        w.set_episodes(["a.mp4"]);w.bs()[0]["label"]="EDIT";w.set_episodes(["a.mp4","b.mp4"]);assert w.bs()[0]["label"]=="EDIT"
+        w.selected=0;w.edit("x",950);b=w.current();assert b["x"]+b["w"]<=960
+        w.bs()[1].update(x=b["x"],y=b["y"]);assert problems(w.p,0)
+        w.p["custom"]=list("ABCD");w.p["layouts"]={};assert len([x for x in buttons(w.p,0) if x["action"].startswith("menu:")])==5
         assert w.audio.loops()==QMediaPlayer.Loops.Infinite if flag("repeat") else w.audio.loops()==1
         sys.exit(0)
     sys.exit(a.exec())

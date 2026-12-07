@@ -163,7 +163,18 @@ AR = {
   "Exporting…": "جارٍ التصدير…",
   "buttons": "أزرار",
   "Playback action": "إجراء التشغيل",
-  "Choose file": "اختيار ملف"
+  "Choose file": "اختيار ملف",
+  "These files were not found:": "لم يتم العثور على هذه الملفات:",
+  "Delete this custom menu? Buttons that opened it will go to the main menu.": "حذف القائمة الفرعية؟ الأزرار التي تفتحها ستنتقل للقائمة الرئيسية.",
+  "Some buttons overlap or leave the screen (red dashed outline). Fix them on:": "بعض الأزرار متداخلة أو خارج الشاشة (إطار أحمر متقطع). عدّلها في:",
+  "Cancelling…": "جارٍ الإلغاء…",
+  "Cancelled": "تم الإلغاء",
+  "An export is running. Cancel it and close?": "التصدير شغّال. إلغاؤه وإغلاق البرنامج؟",
+  "Default track": "المسار الافتراضي",
+  "Burn subtitles into the video (MKV/MP4)": "دمج الترجمة داخل الفيديو (MKV/MP4)",
+  "Audio language": "لغة الصوت",
+  "Subtitle language": "لغة الترجمة",
+  "Working folder (temporary files)": "مجلد العمل (الملفات المؤقتة)"
 }
 
 def prefs():
