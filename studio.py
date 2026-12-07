@@ -144,7 +144,7 @@ class Studio(QMainWindow):
         self.setWindowTitle("USB MENU STUDIO PRO  •  CRUYFFORD");self.resize(1450,850)
         self.setStyleSheet("QWidget{background:#101827;color:#edf3ff;font:13px 'Segoe UI'} QGroupBox{border:1px solid #33465f;border-radius:8px;margin-top:12px;padding:10px} QGroupBox::title{subcontrol-origin:margin;left:10px;color:#9cbcff} QPushButton,QComboBox,QLineEdit,QSpinBox,QListWidget,QPlainTextEdit{background:#1d2b40;border:1px solid #40536c;border-radius:6px;padding:7px} QPushButton:hover{background:#355b9f} QPushButton:pressed{background:#24477c} QToolBar{spacing:8px;background:#17243a;padding:8px} QLabel{background:transparent}")
         bar=self.addToolBar("Project");bar.setMovable(False)
-        for label,fn in [("New",self.new),("Open project",self.open),("Save project",self.save),("Asset library",self.library),("Find online",self.online),("Preview remote",self.toggle_preview),("Save menu PNG",self.save_png)]:
+        for label,fn in [("New",self.new),("Open project",self.open),("Save project",self.save),("Asset library",self.library),("Find online",self.online),("Import media URL",self.import_url),("Preview remote",self.toggle_preview),("Save menu PNG",self.save_png)]:
             a=QAction(label,self);a.triggered.connect(fn);bar.addAction(a)
         splitter=QSplitter();self.setCentralWidget(splitter)
         left=QWidget();ll=QVBoxLayout(left);right=QWidget();rl=QVBoxLayout(right);middle=QWidget();ml=QVBoxLayout(middle)
@@ -174,7 +174,7 @@ class Studio(QMainWindow):
             b=QPushButton(label);b.clicked.connect(fn);ep.addRow(b)
         ll.addStretch()
         h=QHBoxLayout();ml.addLayout(h);self.pagebox=QComboBox();h.addWidget(self.pagebox,1);self.pagebox.currentIndexChanged.connect(self.switch)
-        for label,fn in [("+ Custom menu",self.add_page),("Reset layout",self.reset_page)]:
+        for label,fn in [("+ Custom menu",self.add_page),("Delete custom menu",self.delete_page),("Reset layout",self.reset_page)]:
             b=QPushButton(label);b.clicked.connect(fn);h.addWidget(b)
         self.canvas=Canvas(self);ml.addWidget(self.canvas,1)
         build=group("04 / BUILD TO USB",ml)
@@ -267,6 +267,12 @@ class Studio(QMainWindow):
     def add_page(self):
         name,ok=QInputDialog.getText(self,"Custom menu","Menu name")
         if ok and name:self.p["custom"].append(name);self.p["layouts"].pop("0",None);self.page=pages(self.p)-1;self.selected=0;self.sync()
+    def delete_page(self):
+        n=1+max(1,math.ceil(len(self.p["episodes"])/8))
+        if self.page<n:
+            QMessageBox.information(self,"Delete menu","Only custom menus can be deleted.");return
+        if QMessageBox.question(self,"Delete menu","Delete this custom menu and reset menu links?")!=QMessageBox.StandardButton.Yes:return
+        self.p["custom"].pop(self.page-n);self.p["layouts"]={};self.page=0;self.selected=0;self.sync()
     def reset_page(self):self.p["layouts"].pop(str(self.page),None);self.selected=0;self.props();self.canvas.update()
     def add_button(self):
         if len(self.bs())>=36:return
@@ -312,6 +318,38 @@ class Studio(QMainWindow):
     def online(self):
         q,ok=QInputDialog.getText(self,"Find online assets","Search images or backgrounds (opens optional web search)")
         if ok and q:QDesktopServices.openUrl(QUrl("https://www.google.com/search?tbm=isch&q="+urllib.parse.quote(q)))
+    def import_url(self):
+        url,ok=QInputDialog.getText(self,"Import media","Direct HTTPS media URL (not a webpage)")
+        if not ok or not url:return
+        from urllib.request import urlopen, Request
+        from urllib.parse import urlsplit
+        import hashlib
+        p=urlsplit(url)
+        ext=Path(p.path).suffix.lower()
+        allowed={".png":"background",".jpg":"background",".jpeg":"background",".webp":"background",".gif":"motion",".mp4":"motion",".webm":"motion",".mov":"motion",".mp3":"music",".wav":"music",".m4a":"music",".ogg":"music"}
+        if p.scheme!="https" or not p.netloc or ext not in allowed:
+            QMessageBox.warning(self,"Import","Use an HTTPS link to a supported media file.");return
+        choices={"background":["background","button"],"motion":["motion","intro"],"music":["music"]}[allowed[ext]]
+        kind,ok=QInputDialog.getItem(self,"Use media as","Asset type",choices,0,False)
+        if not ok:return
+        root=Path.home()/".usb-menu-studio"/"imports";root.mkdir(parents=True,exist_ok=True)
+        dest=root/(hashlib.sha256(url.encode()).hexdigest()[:24]+ext);part=dest.with_suffix(ext+".part")
+        try:
+            with urlopen(Request(url,headers={"User-Agent":"USBMenuStudio/3"}),timeout=15) as res,part.open("wb") as f:
+                if urlsplit(res.geturl()).scheme!="https":raise ValueError("HTTPS redirect required")
+                if res.headers.get_content_type() in ("text/html","application/json"):raise ValueError("Link is not a media file")
+                total=0
+                while True:
+                    chunk=res.read(1024*1024)
+                    if not chunk:break
+                    total+=len(chunk)
+                    if total>100*1024*1024:raise ValueError("File exceeds 100 MB")
+                    f.write(chunk)
+            part.replace(dest)
+            if kind=="button":self.edit("image",str(dest))
+            else:self.media(kind,str(dest))
+        except Exception as e:
+            part.unlink(missing_ok=True);QMessageBox.warning(self,"Import failed",str(e))
     def choose_folder(self,field):
         p=QFileDialog.getExistingDirectory(self,"Choose folder")
         if p:field.setText(p)
