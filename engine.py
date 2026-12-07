@@ -1,0 +1,144 @@
+"""DVD-Video authoring backend. No web server."""
+import os, sys, shutil, subprocess, tempfile, time, json
+from pathlib import Path
+import xml.etree.ElementTree as ET
+from PIL import Image, ImageDraw
+
+ROOT = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+def tool(name, custom=""):
+    suffix = ".exe" if os.name=="nt" else ""
+    dirs = [Path(custom)] if custom else []
+    dirs += [ROOT/"tools", ROOT/"tools"/"bin", ROOT]
+    for key in ("ProgramFiles", "ProgramFiles(x86)"):
+        if os.getenv(key):
+            d=Path(os.environ[key])/"DVDStyler"
+            dirs += [d/"bin", d]
+    for d in dirs:
+        for p in (d/(name+suffix), d/"bin"/(name+suffix)):
+            if p.is_file(): return str(p.resolve())
+    return shutil.which(name) or shutil.which(name+suffix)
+
+def run(args, cwd=None, input_file=None, output_file=None):
+    kwargs = {"cwd":cwd, "stderr":subprocess.PIPE, "stdout":output_file or subprocess.PIPE,
+              "stdin":input_file, "creationflags":getattr(subprocess,"CREATE_NO_WINDOW",0)}
+    result=subprocess.run([str(a) for a in args], **kwargs)
+    if result.returncode:
+        raise RuntimeError(str(args[0])+": "+result.stderr.decode(errors="replace")[-5000:])
+    return result.stdout
+
+def bounds(b,h):
+    x,y,w,ht=[int(b[k]) for k in ("x","y","w","h")]
+    if min(x,y)<0 or min(w,ht)<20 or x+w>960 or y+ht>540:
+        raise ValueError("Button outside canvas or too small")
+    return tuple(int(v)//2*2 for v in (x*720/960,y*h/540,(x+w)*720/960,(y+ht)*h/540))
+
+def make_overlay(path,rects,h,color):
+    im=Image.new("P",(720,h),0)
+    rgb=tuple(bytes.fromhex(color.lstrip("#")))
+    im.putpalette([0,0,0,*rgb]+[0]*762)
+    im.info["transparency"]=0
+    d=ImageDraw.Draw(im)
+    for x,y,x1,y1 in rects:
+        d.rectangle((x,y,x1-1,y1-1),outline=1,width=3)
+    im.save(path,transparency=0,bits=2)
+
+def export(project, screens, out, custom="", replace=False, log=print):
+    eps=project["episodes"]
+    if not 1<=len(eps)<=99 or not screens: raise ValueError("Add 1–99 episodes and at least one menu")
+    out=Path(out).resolve()
+    if not out.is_dir(): raise ValueError("Choose an existing USB folder")
+    dest=out/"VIDEO_TS"
+    if dest.exists() and not replace: raise ValueError("VIDEO_TS exists; choose another folder or enable backup")
+    tools={n:tool(n,custom) for n in ("ffmpeg","spumux","dvdauthor")}
+    if not all(tools.values()): raise ValueError("Missing tools: "+", ".join(n for n,p in tools.items() if not p))
+    ff=tools["ffmpeg"]
+    standard=project.get("format","ntsc")
+    h=576 if standard=="pal" else 480
+    target=standard+"-dvd"
+    duration=max(5,min(120,int(project.get("duration",30))))
+    for ep in eps:
+        if not Path(ep).is_file(): raise ValueError("Missing episode: "+ep)
+    for name in ("motion","music","intro"):
+        if project.get(name) and not Path(project[name]).is_file(): raise ValueError("Missing "+name)
+    def el(parent,tag,**attrs): return ET.SubElement(parent,tag,{k:str(v) for k,v in attrs.items()})
+    def command(parent,tag,txt,**attrs): el(parent,tag,**attrs).text=txt
+    def encode_video(src,dst,wd):
+        run([ff,"-y","-hide_banner","-loglevel","error","-i",str(Path(src).resolve()),"-map","0:v:0","-map","0:a:0?","-vf",f"scale=1024:576:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1024:576:(ow-iw)/2:(oh-ih)/2,scale=720:{h},setsar=1","-target",target,"-aspect","16:9","-c:a","ac3","-ac","2",dst],wd)
+    with tempfile.TemporaryDirectory(prefix="USBStudio-") as wd:
+        wd=Path(wd)
+        xml=ET.Element("dvdauthor",dest="dvd")
+        vm=el(xml,"vmgm");command(vm,"fpc","jump titleset 1 menu entry root;")
+        ts=el(xml,"titleset"); menus=el(ts,"menus")
+        el(menus,"video",format=standard,aspect="16:9");el(menus,"audio",format="ac3")
+        for i,s in enumerate(screens,1):
+            log(f"Rendering menu {i}/{len(screens)}")
+            p=f"menu{i}"; buttons=s["buttons"]
+            if not 1<=len(buttons)<=36: raise ValueError("Each menu needs 1–36 buttons")
+            rects=[bounds(b,h) for b in buttons]
+            for j,a in enumerate(rects):
+                for b in rects[:j]:
+                    if a[0]<b[2] and b[0]<a[2] and a[1]<b[3] and b[1]<a[3]:
+                        raise ValueError("Overlapping DVD buttons in menu "+str(i))
+            shutil.copyfile(s["png"],wd/(p+".png"))
+            make_overlay(wd/(p+"-base.png"),[],h,"#ffffff")
+            make_overlay(wd/(p+"-hi.png"),rects,h,project.get("highlight","#ffd62d"))
+            make_overlay(wd/(p+"-sel.png"),rects,h,project.get("pressed","#ff641e"))
+            sx=ET.Element("subpictures",format=standard.upper())
+            spu=el(el(sx,"stream"),"spu",start="00:00:00.00",image=p+"-base.png",highlight=p+"-hi.png",select=p+"-sel.png",force="yes")
+            for j,(x,y,x1,y1) in enumerate(rects,1):el(spu,"button",name=f"b{j}",x0=x,y0=y,x1=x1,y1=y1)
+            ET.ElementTree(sx).write(wd/(p+".xml"),encoding="utf-8")
+            args=[ff,"-y","-hide_banner","-loglevel","error"]
+            motion=project.get("motion")
+            if motion:
+                args+=["-stream_loop","-1","-i",str(Path(motion).resolve()),"-loop","1","-i",p+".png"]
+                ai=2; vf=["-filter_complex_threads","1","-filter_complex",f"[0:v]scale=960:540:force_original_aspect_ratio=increase,crop=960:540,setsar=1[bg];[1:v]format=rgba[fg];[bg][fg]overlay=0:0:shortest=1,scale=720:{h},setsar=1[v]","-map","[v]"]
+            else:
+                args+=["-loop","1","-i",p+".png"];ai=1;vf=["-vf",f"scale=720:{h},setsar=1","-map","0:v:0"]
+            music=project.get("music")
+            if music: args+=["-stream_loop","-1","-i",str(Path(music).resolve())]
+            else: args+=["-f","lavfi","-i","anullsrc=r=48000:cl=stereo"]
+            args+=vf+["-map",f"{ai}:a:0","-t",str(duration),"-target",target,"-aspect","16:9","-c:a","ac3","-b:a","192k",p+"-raw.mpg"]
+            run(args,wd)
+            with open(wd/(p+"-raw.mpg"),"rb") as src,open(wd/(p+".mpg"),"wb") as dst:
+                run([tools["spumux"],"-m","dvd",p+".xml"],wd,src,dst)
+            pgc=el(menus,"pgc",**({"entry":"root"} if i==1 else {}))
+            if i==1 and project.get("intro"):command(pgc,"pre",f"if (g1 == 0) {{ g1=1; jump menu {len(screens)+1}; }}")
+            el(pgc,"vob",file=p+".mpg")
+            for j,b in enumerate(buttons,1):
+                a=b["action"]
+                if a=="all": txt="g0=1; jump title 1;"
+                elif a.startswith("menu:") and 1<=int(a[5:])<=len(screens):txt=f"jump menu {int(a[5:])};"
+                elif a.startswith("episode:") and 1<=int(a[8:])<=len(eps):txt=f"g0=0; jump title {int(a[8:])};"
+                else: raise ValueError("Invalid button action "+a)
+                command(pgc,"button",txt,name=f"b{j}")
+            command(pgc,"post",f"jump menu {i};")
+        if project.get("intro"):
+            log("Encoding intro")
+            encode_video(project["intro"],"intro.mpg",wd)
+            pgc=el(menus,"pgc");el(pgc,"vob",file="intro.mpg");command(pgc,"post","jump menu 1;")
+        titles=el(ts,"titles");el(titles,"video",format=standard,aspect="16:9");el(titles,"audio",format="ac3")
+        for i,ep in enumerate(eps,1):
+            log(f"Encoding episode {i}/{len(eps)}")
+            encode_video(ep,f"title{i}.mpg",wd)
+            pgc=el(titles,"pgc");el(pgc,"vob",file=f"title{i}.mpg")
+            command(pgc,"post",(f"if (g0 == 1) jump title {i+1}; " if i<len(eps) else "")+"g0=0; call menu entry root;")
+        ET.ElementTree(xml).write(wd/"dvd.xml",encoding="utf-8")
+        log("Authoring DVD navigation")
+        run([tools["dvdauthor"],"-x","dvd.xml"],wd)
+        src=wd/"dvd"/"VIDEO_TS"
+        if not (src/"VIDEO_TS.IFO").is_file(): raise RuntimeError("DVD authoring did not produce IFO")
+        stage=out/(".USBStudio-"+str(time.time_ns()))
+        backup=None
+        try:
+            shutil.copytree(src,stage)
+            if dest.exists():
+                backup=out/("VIDEO_TS.backup-"+str(time.time_ns()));dest.rename(backup)
+            try:stage.rename(dest)
+            except Exception:
+                if backup:backup.rename(dest)
+                raise
+            (out/"AUDIO_TS").mkdir(exist_ok=True)
+            (out/"USBMenuStudio.project.json").write_text(json.dumps(project,ensure_ascii=False,indent=2),encoding="utf-8")
+        finally:
+            if stage.exists():shutil.rmtree(stage)
+        log("Finished: "+str(dest))
