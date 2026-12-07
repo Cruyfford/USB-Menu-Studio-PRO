@@ -27,7 +27,26 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install -r requirements.txt
-          choco install ffmpeg -y --no-progress
+          choco install ffmpeg dvdstyler -y --no-progress
+      - name: Bundle authoring tools (FFmpeg, spumux, dvdauthor) into tools/
+        shell: pwsh
+        run: |
+          $ff = Get-ChildItem C:\ProgramData\chocolatey\lib\ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw "FFmpeg not found" }
+          New-Item -ItemType Directory -Force tools\ffmpeg | Out-Null
+          Copy-Item $ff.FullName tools\ffmpeg\
+          $da = Get-ChildItem "C:\Program Files\DVDStyler","C:\Program Files (x86)\DVDStyler" -Recurse -Filter dvdauthor.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $da) { throw "dvdauthor not found in DVDStyler" }
+          # dvdauthor/spumux need the DLLs next to them, so take the whole bin folder.
+          Copy-Item $da.DirectoryName tools\dvd -Recurse
+          Remove-Item tools\dvd\ffmpeg.exe, tools\dvd\ffprobe.exe, tools\dvd\DVDStyler.exe -ErrorAction SilentlyContinue
+          Copy-Item THIRD-PARTY-NOTICES.txt tools\
+          Get-ChildItem tools -Recurse -Filter *.exe | ForEach-Object { $_.FullName }
+          "{0:N0} MB" -f ((Get-ChildItem tools -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+      - name: Real DVD authoring test with the bundled tools
+        run: |
+          python -c "import engine; f,n=engine.check_all(); print('\n'.join(n)); assert len(f)==3 and all('tools' in p for p in f.values()), f"
+          python test_authoring.py
       - name: Create original built-in media
         run: python generate_assets.py
       - name: Smoke test native UI
@@ -39,7 +58,11 @@ jobs:
         run: |
           python -m PyInstaller --noconfirm --clean --windowed --onedir --name USBMenuStudioPRO studio.py
           Copy-Item assets dist/USBMenuStudioPRO/assets -Recurse
-          Copy-Item Install-Authoring-Tools.ps1, README.md dist/USBMenuStudioPRO/
+          Copy-Item tools dist/USBMenuStudioPRO/tools -Recurse
+          Copy-Item README.md, THIRD-PARTY-NOTICES.txt dist/USBMenuStudioPRO/
+      - name: Check packaged program finds its own tools
+        run: |
+          python -c "import engine,sys; from pathlib import Path; engine.ROOT=Path('dist/USBMenuStudioPRO').resolve(); f,n=engine.check_all(); print('\n'.join(n)); assert len(f)==3 and all('USBMenuStudioPRO' in p for p in f.values()), f"
       - name: Package Windows program
         run: Compress-Archive -Path dist/USBMenuStudioPRO -DestinationPath USBMenuStudioPRO-Windows-x64.zip
       - uses: actions/upload-artifact@v4

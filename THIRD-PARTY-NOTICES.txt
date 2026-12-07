@@ -1,0 +1,7 @@
+USB Menu Studio PRO ships these programs inside its "tools" folder so nothing
+has to be installed separately. They run as separate processes and keep their
+own licenses:
+
+- FFmpeg (GPL build, includes libass) - https://ffmpeg.org - source: https://ffmpeg.org/download.html
+- dvdauthor / spumux (GPL-2.0-or-later) - https://github.com/ldo/dvdauthor
+  The Windows binaries and their DLLs come from DVDStyler - https://www.dvdstyler.org

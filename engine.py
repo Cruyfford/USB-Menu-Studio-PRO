@@ -8,7 +8,8 @@ ROOT = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__
 def candidates(name, custom=""):
     suffix = ".exe" if os.name=="nt" else ""
     dirs = [Path(custom)] if custom else []
-    dirs += [ROOT/"tools", ROOT/"tools"/"bin", ROOT/"tool", ROOT/"tool"/"bin", ROOT]
+    # Bundled copies shipped inside the program folder come first.
+    dirs += [ROOT/"tools"/("ffmpeg" if name=="ffmpeg" else "dvd"), ROOT/"tools", ROOT/"tools"/"bin", ROOT/"tool", ROOT/"tool"/"bin", ROOT]
     if name=="ffmpeg" and os.name=="nt":
         dirs += [Path("C:/ffmpeg/bin"),Path("C:/ffmpeg")]
         if os.getenv("LOCALAPPDATA"):
