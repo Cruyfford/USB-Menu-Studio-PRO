@@ -142,7 +142,28 @@ AR = {
   "Blue Horizon": "أفق أزرق",
   "Midnight Cinema": "سينما منتصف الليل",
   "Golden Dragon": "التنين الذهبي",
-  "Minimal Modern": "عصري بسيط"
+  "Minimal Modern": "عصري بسيط",
+  "Save": "حفظ",
+  "Online": "الإنترنت",
+  "Disc": "القرص",
+  "Typography": "الخطوط",
+  "Colors": "الألوان",
+  "Background media": "وسائط الخلفية",
+  "DVD": "DVD",
+  "Not selected": "غير محدد",
+  "Clear": "مسح",
+  "Drop videos, images or music on the window.": "يمكنك سحب الفيديوهات أو الصور أو الموسيقى وإفلاتها على النافذة مباشرة.",
+  "Drag buttons on the canvas • arrows + Enter in preview": "اسحب الأزرار على اللوحة • الأسهم وEnter في المعاينة",
+  "Default": "افتراضي",
+  "Position & size": "الموضع والحجم",
+  "Button image": "صورة الزر",
+  "Auto-detect": "اكتشاف تلقائي",
+  "Log": "السجل",
+  "Ready": "جاهز",
+  "Exporting…": "جارٍ التصدير…",
+  "buttons": "أزرار",
+  "Playback action": "إجراء التشغيل",
+  "Choose file": "اختيار ملف"
 }
 
 def prefs():
