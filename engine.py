@@ -9,6 +9,11 @@ def candidates(name, custom=""):
     suffix = ".exe" if os.name=="nt" else ""
     dirs = [Path(custom)] if custom else []
     dirs += [ROOT/"tools", ROOT/"tools"/"bin", ROOT/"tool", ROOT/"tool"/"bin", ROOT]
+    if name=="ffmpeg" and os.name=="nt":
+        dirs += [Path("C:/ffmpeg/bin"),Path("C:/ffmpeg")]
+        if os.getenv("LOCALAPPDATA"):
+            local=Path(os.environ["LOCALAPPDATA"])
+            dirs += [local/"Microsoft"/"WinGet"/"Links",local/"Microsoft"/"WindowsApps"]
     for key in ("ProgramFiles", "ProgramFiles(x86)"):
         if os.getenv(key):
             d=Path(os.environ[key])/"DVDStyler"
@@ -59,7 +64,7 @@ def run(args, cwd=None, input_file=None, output_file=None):
     return out
 
 def check_tool(name,custom=""):
-    notes=[]
+    notes=[]; valid=[]
     for exe in candidates(name,custom):
         try:
             args=[exe,"-version" if name=="ffmpeg" else "-h"]
@@ -68,9 +73,17 @@ def check_tool(name,custom=""):
             # DVD authoring tools may return 1 for help, but must actually
             # identify themselves; a loader failure often has empty stderr.
             if code in (0,1,2) and name.lower() in info.lower():
-                return exe,notes
+                if name!="ffmpeg":return exe,notes
+                m=re.search(r"ffmpeg version\s+(?:n|v)?(\d+)\.(\d+)(?:\.(\d+))?",info,re.I)
+                version=tuple(int(x or 0) for x in m.groups()) if m else (0,0,0)
+                valid.append((version, "dvdstyler" not in exe.lower(), exe))
+                continue
             notes.append(failure(args,code,err,out))
         except Exception as e:notes.append(exe+": "+str(e))
+    if valid:
+        version,_,exe=max(valid,key=lambda item:(item[0],item[1]))
+        notes.append("Selected FFmpeg "+(".".join(map(str,version)) if version[0] else "(version string not parsed)")+" - "+exe)
+        return exe,notes
     if not notes:notes.append(name+": executable not found")
     return None,notes
 
@@ -81,6 +94,15 @@ def check_all(custom=""):
         if path:found[name]=path;notes.append(name+": OK - "+path)
         notes.extend(errors)
     return found,notes
+
+def dvd_scale(h):
+    # Compatible with older FFmpeg builds shipped with DVDStyler.
+    # Fit display aspect ratio into a square-pixel 16:9 canvas and round
+    # each dimension to an even number without force_divisible_by.
+    return ("scale=w='max(2,trunc(min(1024,576*dar)/2)*2)':"
+            "h='max(2,trunc(min(576,1024/dar)/2)*2)',setsar=1,"
+            "pad=1024:576:(ow-iw)/2:(oh-ih)/2,"
+            f"scale=720:{h},setsar=1")
 
 def bounds(b,h):
     x,y,w,ht=[int(b[k]) for k in ("x","y","w","h")]
@@ -140,7 +162,7 @@ def export(project, screens, out, custom="", replace=False, log=print):
     def el(parent,tag,**attrs): return ET.SubElement(parent,tag,{k:str(v) for k,v in attrs.items()})
     def command(parent,tag,txt,**attrs): el(parent,tag,**attrs).text=txt
     def encode_video(src,dst,wd):
-        run([ff,"-y","-hide_banner","-loglevel","error","-i",str(Path(src).resolve()),"-map","0:v:0","-map","0:a:0?","-vf",f"scale=1024:576:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1024:576:(ow-iw)/2:(oh-ih)/2,scale=720:{h},setsar=1","-target",target,"-aspect","16:9","-c:a","ac3","-ac","2",dst],wd)
+        run([ff,"-y","-hide_banner","-loglevel","error","-i",str(Path(src).resolve()),"-map","0:v:0","-map","0:a:0?","-vf",dvd_scale(h),"-target",target,"-aspect","16:9","-c:a","ac3","-ac","2",dst],wd)
     with tempfile.TemporaryDirectory(prefix="USBStudio-") as wd:
         wd=Path(wd)
         xml=ET.Element("dvdauthor",dest="dvd")
