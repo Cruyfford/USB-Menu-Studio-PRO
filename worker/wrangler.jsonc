@@ -1,0 +1,16 @@
+{
+  "name": "usb-menu-studio-tmdb",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-08",
+  "workers_dev": true,
+  "ratelimits": [
+    {
+      "name": "TMDB_LIMIT",
+      "namespace_id": "812604",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
+    }
+  ]
+}

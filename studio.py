@@ -368,7 +368,7 @@ class Studio(QMainWindow):
         sep()
         lib=tbtn("grid","Asset library",self.library,"Ctrl+L")
         more=QToolButton();more.setObjectName("Ghost");more.setIcon(icon("globe"));more.setIconSize(QSize(18,18));more.setText(T("Online")+"  ▾");more.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon);more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        m=QMenu(more);m.addAction(icon("globe"),T("Find online"),self.online);m.addAction(icon("link"),T("Import media URL"),self.import_url);more.setMenu(m);hl.addWidget(more)
+        m=QMenu(more);m.addAction(icon("globe"),T("Find online"),self.online);m.addAction(icon("link"),T("Import media URL"),self.import_url);m.addAction(T("Configure TMDB server"),self.configure_tmdb);more.setMenu(m);hl.addWidget(more)
         tbtn("image","Save menu PNG",self.save_png,"Ctrl+E")
         hl.addStretch(1)
         self.preview_btn=QPushButton(T("Preview remote"));self.preview_btn.setObjectName("Toggle");self.preview_btn.setCheckable(True);self.preview_btn.setIcon(icon("eye"));self.preview_btn.setToolTip("F5");self.preview_btn.clicked.connect(self.toggle_preview);hl.addWidget(self.preview_btn)
@@ -829,15 +829,32 @@ class Studio(QMainWindow):
             root=Path.home()/".usb-menu-studio";root.mkdir(parents=True,exist_ok=True)
             (root/"export-log.txt").write_text(self.log.toPlainText(),encoding="utf-8")
         except OSError:pass
+    def tmdb_proxy(self):
+        default=""
+        try:default=(ROOT/"tmdb-proxy.txt").read_text(encoding="utf-8-sig").strip()
+        except OSError:pass
+        return META.validate_proxy(prefs().value("tmdbProxy",default,type=str))
+    def configure_tmdb(self):
+        try:current=self.tmdb_proxy()
+        except ValueError:current=""
+        value,ok=QInputDialog.getText(self,"TMDB",T("TMDB server HTTPS URL (empty for manual token)"),text=current)
+        if not ok:return
+        try:
+            prefs().setValue("tmdbProxy",META.validate_proxy(value));prefs().sync()
+        except ValueError as e:QMessageBox.warning(self,"TMDB",str(e))
     def fetch_metadata(self):
         if not self.p["episodes"]:
             QMessageBox.warning(self,T("Episodes"),T("Add videos first."));return
-        token,ok=QInputDialog.getText(self,"TMDB",T("TMDB API read access token (not saved)"),QLineEdit.EchoMode.Password)
-        if not ok or not token.strip():return
+        try:proxy=self.tmdb_proxy()
+        except ValueError as e:QMessageBox.warning(self,"TMDB",str(e));return
+        token=""
+        if not proxy:
+            token,ok=QInputDialog.getText(self,"TMDB",T("TMDB API read access token (not saved)"),QLineEdit.EchoMode.Password)
+            if not ok or not token.strip():return
         query,ok=QInputDialog.getText(self,"TMDB",T("Series name"),text=self.p["title"])
         if not ok or not query.strip():return
         try:
-            with META.busy(self):shows=META.search(token.strip(),query.strip(),lang())
+            with META.busy(self):shows=META.search(token.strip(),query.strip(),lang(),proxy)
             if not shows:QMessageBox.information(self,"TMDB",T("No results"));return
             labels=[f"{x.get('name','')} ({x.get('first_air_date','')[:4]}) — {x['id']}" for x in shows]
             choice,ok=QInputDialog.getItem(self,"TMDB",T("Choose series"),labels,0,False)
@@ -847,7 +864,7 @@ class Studio(QMainWindow):
             first,ok=QInputDialog.getInt(self,"TMDB",T("First episode number (current file order)"),1,1,9999)
             if not ok:return
             if QMessageBox.question(self,"TMDB",T("Match files in their current order? Existing episode names and images will be replaced where available."))!=QMessageBox.StandardButton.Yes:return
-            with META.busy(self):data=META.season(token.strip(),shows[labels.index(choice)]["id"],season,lang())
+            with META.busy(self):data=META.season(token.strip(),shows[labels.index(choice)]["id"],season,lang(),proxy)
             root=Path.home()/".usb-menu-studio"/"tmdb";root.mkdir(parents=True,exist_ok=True)
             names=self.p.setdefault("episode_names",{});thumbs=self.p["thumbs"];count=0;image_count=0;failures=0
             progress=QProgressDialog(T("Fetching episode images…"),T("Cancel"),0,len(self.p["episodes"]),self);progress.setWindowModality(Qt.WindowModality.ApplicationModal);progress.setMinimumDuration(0)

@@ -238,7 +238,9 @@ AR = {
   "Fetching episode images…": "جارٍ جلب صور الحلقات…",
   "Episode names": "أسماء الحلقات",
   "Images": "الصور",
-  "Image errors": "أخطاء الصور"
+  "Image errors": "أخطاء الصور",
+  "Configure TMDB server": "إعداد خادم TMDB",
+  "TMDB server HTTPS URL (empty for manual token)": "رابط خادم TMDB الآمن (اتركه فارغاً لإدخال المفتاح يدوياً)"
 }
 
 def prefs():
