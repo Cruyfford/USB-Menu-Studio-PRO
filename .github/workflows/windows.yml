@@ -6,6 +6,14 @@ on:
 permissions:
   contents: read
 jobs:
+  tmdb-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify TMDB repository secret (never packaged)
+        env:
+          TMDB_API_TOKEN: ${{ secrets.TMDB_API_TOKEN }}
+        run: python test_tmdb_live.py
   dvd-test:
     runs-on: ubuntu-latest
     steps:
@@ -53,18 +61,16 @@ jobs:
         run: python generate_assets.py
       - name: Smoke test native UI
         run: |
-          python -m py_compile studio.py engine.py generate_assets.py v4_assets.py episode_metadata.py
+          python -m py_compile studio.py engine.py generate_assets.py v4_assets.py episode_metadata.py tmdb_credentials.py
+          python -c "import tmdb_credentials as c; x=b'test-only-token'; y=c._crypt(x,True); assert x!=y and c._crypt(y,False)==x"
           $env:QT_QPA_PLATFORM="offscreen"
           python studio.py --smoke-test
       - name: Build standalone Windows program
-        env:
-          TMDB_PROXY_URL: ${{ vars.TMDB_PROXY_URL }}
         run: |
           python -m PyInstaller --noconfirm --clean --windowed --onedir --name USBMenuStudioPRO studio.py
           Copy-Item assets dist/USBMenuStudioPRO/assets -Recurse
           Copy-Item tools dist/USBMenuStudioPRO/tools -Recurse
           Copy-Item README.md, THIRD-PARTY-NOTICES.txt dist/USBMenuStudioPRO/
-          if ($env:TMDB_PROXY_URL) { $env:TMDB_PROXY_URL.Trim() | Set-Content -Encoding utf8 dist/USBMenuStudioPRO/tmdb-proxy.txt }
       - name: Smoke test the packaged program (UI + music playback backend)
         run: |
           $env:QT_QPA_PLATFORM="offscreen"
