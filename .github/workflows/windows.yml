@@ -2,7 +2,7 @@ name: Windows desktop build
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, v4-effects-assets-episodes]
 permissions:
   contents: read
 jobs:
@@ -51,7 +51,7 @@ jobs:
         run: python generate_assets.py
       - name: Smoke test native UI
         run: |
-          python -m py_compile studio.py engine.py generate_assets.py
+          python -m py_compile studio.py engine.py generate_assets.py v4_assets.py episode_metadata.py
           $env:QT_QPA_PLATFORM="offscreen"
           python studio.py --smoke-test
       - name: Build standalone Windows program
