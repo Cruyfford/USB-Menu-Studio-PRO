@@ -17,7 +17,10 @@ def busy(owner):
     finally:QApplication.restoreOverrideCursor()
 def request(path,token,params):
     url="https://api.themoviedb.org/3/"+path+"?"+urlencode(params)
-    headers={"Accept":"application/json","User-Agent":"USBMenuStudioPRO/4","Authorization":"Bearer "+token}
+    headers={"Accept":"application/json","User-Agent":"USBMenuStudioPRO/4"}
+    token=token.strip()
+    if re.fullmatch(r"[a-fA-F0-9]{32}",token):url+="&"+urlencode({"api_key":token})
+    else:headers["Authorization"]="Bearer "+token
     req=Request(url,headers=headers)
     try:
         with urlopen(req,timeout=12) as r:

@@ -854,12 +854,12 @@ class Studio(QMainWindow):
     def fetch_metadata(self):
         if not self.p["episodes"]:
             QMessageBox.warning(self,T("Episodes"),T("Add videos first."));return
-        try:token=CREDS.load()
+        try:token=CREDS.effective()
         except Exception:
             token="";QMessageBox.warning(self,"TMDB",T("Could not read local key. Please enter it again."))
         if not token:
             self.configure_tmdb()
-            try:token=CREDS.load()
+            try:token=CREDS.effective()
             except Exception:token=""
         if not token:return
         query,ok=QInputDialog.getText(self,"TMDB",T("Series name"),text=self.p["title"])

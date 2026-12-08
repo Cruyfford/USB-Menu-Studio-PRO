@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Verify TMDB repository secret (never packaged)
+      - name: Verify TMDB repository secret
         env:
           TMDB_API_TOKEN: ${{ secrets.TMDB_API_TOKEN }}
         run: python test_tmdb_live.py
@@ -66,11 +66,15 @@ jobs:
           $env:QT_QPA_PLATFORM="offscreen"
           python studio.py --smoke-test
       - name: Build standalone Windows program
+        env:
+          TMDB_API_TOKEN: ${{ secrets.TMDB_API_TOKEN }}
         run: |
+          python generate_tmdb_builtin.py
           python -m PyInstaller --noconfirm --clean --windowed --onedir --name USBMenuStudioPRO studio.py
           Copy-Item assets dist/USBMenuStudioPRO/assets -Recurse
           Copy-Item tools dist/USBMenuStudioPRO/tools -Recurse
           Copy-Item README.md, THIRD-PARTY-NOTICES.txt dist/USBMenuStudioPRO/
+          Remove-Item tmdb_builtin.py
       - name: Smoke test the packaged program (UI + music playback backend)
         run: |
           $env:QT_QPA_PLATFORM="offscreen"

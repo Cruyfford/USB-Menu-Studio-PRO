@@ -22,6 +22,15 @@ def location():
 def load():
     p=location()
     return _crypt(p.read_bytes(),False).decode("utf-8") if p.is_file() else ""
+def effective():
+    try:
+        local=load()
+        if local:return local
+    except Exception:pass
+    try:
+        from tmdb_builtin import TOKEN
+        return TOKEN.strip()
+    except ImportError:return ""
 def save(token):
     p=location()
     if not token:p.unlink(missing_ok=True);return

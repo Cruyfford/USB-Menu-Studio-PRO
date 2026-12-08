@@ -3,3 +3,5 @@ tools/
 dist/
 build/
 *.spec
+
+/tmdb_builtin.py

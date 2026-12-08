@@ -15,7 +15,7 @@ Build via GitHub Actions; check workflow status before using artifacts. Hardware
 - Online search/import is optional; only import assets you have permission to use.
 
 ### Direct TMDB connection
-No Cloudflare account or proxy is required. Open Online → Configure TMDB key and enter your TMDB API Read Access Token once. The app validates it against TMDB and stores it with Windows per-user DPAPI. The repository is public: GitHub Actions uses TMDB_API_TOKEN only to verify the credential, never embeds it into distributable EXE or ZIP files. Each installed Windows account needs its own local setup. Enter an empty key in the configuration dialog and confirm to remove it. Do not commit credentials.
+No Cloudflare account or proxy is required. GitHub Actions reads TMDB_API_TOKEN and generates a build-only module included in the EXE; the secret is not committed or printed. A user may override the built-in credential via Online → Configure TMDB key, with local Windows DPAPI storage. Removing the override restores the built-in key. Supports API Read Access Token or v3 API key. WARNING: the built-in credential is extractable from distributed binaries; use a dedicated revocable credential and only distribute to intended users.
 
 ### USB HD
 Choose USB HD in Output to copy original videos, companion subtitles, menu PNGs and optional motion/music/intro to USB_MENU/menu.json. No DVD conversion or large working folder. Existing USB_MENU is backed up only with consent. Requires matching DiscPlayer-TV Premium USB HD support. DVD/ISO remain available. Menu PNG is 960x540; original video resolution is preserved, playback depends on the device. DVD subtitle burning is disabled in this mode.
