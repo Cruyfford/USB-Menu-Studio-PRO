@@ -240,7 +240,12 @@ AR = {
   "Images": "الصور",
   "Image errors": "أخطاء الصور",
   "Configure TMDB server": "إعداد خادم TMDB",
-  "TMDB server HTTPS URL (empty for manual token)": "رابط خادم TMDB الآمن (اتركه فارغاً لإدخال المفتاح يدوياً)"
+  "TMDB server HTTPS URL (empty for manual token)": "رابط خادم TMDB الآمن (اتركه فارغاً لإدخال المفتاح يدوياً)",
+  "USB HD (original video quality)": "USB HD (جودة الفيديو الأصلية)",
+  "CREATE USB HD": "إنشاء قائمة USB HD",
+  "Back up existing USB_MENU": "نسخ احتياطي لمجلد USB_MENU الموجود",
+  "USB HD copies videos without conversion. Requires DiscPlayer-TV Premium with USB HD support.": "ينسخ الفيديو دون تحويل. يحتاج مشغل DiscPlayer-TV Premium الداعم لـ USB HD.",
+  "USB HD created. Open USB_MENU in the compatible TV player.": "تم إنشاء USB HD. افتح USB_MENU في مشغل التلفاز المتوافق."
 }
 
 def prefs():

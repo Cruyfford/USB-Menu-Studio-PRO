@@ -16,6 +16,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg dvdauthor
       - run: python -m pip install Pillow
       - run: python test_authoring.py
+      - run: python test_usb_hd.py
   build:
     needs: dvd-test
     runs-on: windows-latest
@@ -47,6 +48,7 @@ jobs:
         run: |
           python -c "import engine; f,n=engine.check_all(); print('\n'.join(n)); assert len(f)==3 and all('tools' in p for p in f.values()), f"
           python test_authoring.py
+          python test_usb_hd.py
       - name: Create original built-in media
         run: python generate_assets.py
       - name: Smoke test native UI

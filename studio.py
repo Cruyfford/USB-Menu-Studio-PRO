@@ -5,6 +5,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QFont, QImage, QLinearGradient
 from PySide6.QtCore import QPointF, QTimer
 from PySide6.QtMultimedia import QSoundEffect
 import v4_assets as V4
+import usb_hd as HD
 import episode_metadata as META
 import time
 import shapes as SH
@@ -226,10 +227,15 @@ class Canvas(QWidget):
         else:super().keyPressEvent(e)
 class Worker(QThread):
     log=Signal(str);done=Signal(str);step=Signal(int,int)
-    def __init__(self,p,s,out,custom,replace,tmp,iso=None):
-        super().__init__();self.args=(p,s,out,custom,replace);self.tmp=tmp;self.iso=iso
+    def __init__(self,p,s,out,custom,replace,tmp,iso=None,hd=False):
+        super().__init__();self.args=(p,s,out,custom,replace);self.tmp=tmp;self.iso=iso;self.hd=hd
     def run(self):
-        try:export(*self.args,log=self.log.emit,progress=self.step.emit,iso=self.iso);self.done.emit("")
+        try:
+            if self.hd:
+                from engine import CANCEL
+                HD.export_hd(self.args[0],self.args[1],self.args[2],self.args[4],log=self.log.emit,progress=self.step.emit,cancel=CANCEL.is_set)
+            else:export(*self.args,log=self.log.emit,progress=self.step.emit,iso=self.iso)
+            self.done.emit("")
         except Cancelled:self.done.emit("__cancelled__")
         except Exception as e:self.done.emit(str(e))
         finally:self.tmp.cleanup()
@@ -499,17 +505,17 @@ class Studio(QMainWindow):
         # ----- Export tab -----
         build=card(T("04 / BUILD TO USB"),build_layout)
         self.target=QComboBox()
-        for name,key in [(T("USB flash drive (VIDEO_TS folder)"),"usb"),(T("DVD ISO image (to burn on a disc)"),"iso"),(T("Both: USB + ISO"),"both")]:self.target.addItem(name,key)
+        for name,key in [(T("USB HD (original video quality)"),"hd"),(T("USB flash drive (VIDEO_TS folder)"),"usb"),(T("DVD ISO image (to burn on a disc)"),"iso"),(T("Both: USB + ISO"),"both")]:self.target.addItem(name,key)
         build.addRow(label(T("Output")),self.target)
         self.out=QLineEdit();self.out.setPlaceholderText("E:\\");self.out.addAction(icon("usb","#6f7b90"),QLineEdit.ActionPosition.LeadingPosition)
         b=QPushButton(icon("folder"),"");b.setObjectName("IconBtn");b.setToolTip(T("Browse"));h=QHBoxLayout();h.setSpacing(6);h.addWidget(self.out,1);h.addWidget(b);self.usb_label=label(T("USB folder"));build.addRow(self.usb_label,h);b.clicked.connect(lambda:self.choose_folder(self.out));self.usb_row=[self.out,b]
         self.iso=QLineEdit();self.iso.setPlaceholderText("D:\\MyDVD.iso");self.iso.addAction(icon("save","#6f7b90"),QLineEdit.ActionPosition.LeadingPosition)
         b=QPushButton(icon("folder"),"");b.setObjectName("IconBtn");b.setToolTip(T("Browse"));h=QHBoxLayout();h.setSpacing(6);h.addWidget(self.iso,1);h.addWidget(b)
         self.iso_label=label(T("ISO file"));build.addRow(self.iso_label,h);b.clicked.connect(self.choose_iso);self.iso_row=[self.iso,b]
-        self.target.currentIndexChanged.connect(self.target_changed);self.target.setCurrentIndex(max(0,self.target.findData(prefs().value("target","usb",type=str))))
+        self.target.currentIndexChanged.connect(self.target_changed);self.target.setCurrentIndex(max(0,self.target.findData(prefs().value("target","hd",type=str))))
         self.tools=QLineEdit();self.tools.setPlaceholderText(T("Auto-detect"));self.tools.addAction(icon("tool","#6f7b90"),QLineEdit.ActionPosition.LeadingPosition)
         b=QPushButton(icon("folder"),"");b.setObjectName("IconBtn");b.setToolTip(T("Browse"));c=QPushButton(T("Check"));h=QHBoxLayout();h.setSpacing(6);h.addWidget(self.tools,1);h.addWidget(b);h.addWidget(c);build.addRow(label(T("Tools folder")),h);b.clicked.connect(lambda:self.choose_folder(self.tools));c.clicked.connect(self.check_tools)
-        self.replace=QCheckBox(T("Back up existing VIDEO_TS"));build.addRow(self.replace);self.target_changed()
+        self.replace=QCheckBox(T("Back up existing VIDEO_TS"));build.addRow(self.replace);self.hd_hint=label(T("USB HD copies videos without conversion. Requires DiscPlayer-TV Premium with USB HD support."));self.hd_hint.setWordWrap(True);build.addRow(self.hd_hint);self.target_changed()
         langs=[(T("Default track"),""),("العربية / Arabic","ara"),("English","eng"),("日本語 / Japanese","jpn")]
         self.audio_lang=QComboBox();self.sub_lang=QComboBox()
         for n,code in langs:self.audio_lang.addItem(n,code);self.sub_lang.addItem(n,code)
@@ -910,7 +916,7 @@ class Studio(QMainWindow):
         if self.worker and self.worker.isRunning():return
         mode=self.target.currentData();prefs().setValue("target",mode)
         if not self.p["episodes"]:QMessageBox.warning(self,T("Export"),T("Choose USB folder and add videos."));return
-        if mode in ("usb","both") and not self.out.text():QMessageBox.warning(self,T("Export"),T("Choose USB folder and add videos."));return
+        if mode in ("usb","both","hd") and not self.out.text():QMessageBox.warning(self,T("Export"),T("Choose USB folder and add videos."));return
         if mode in ("iso","both") and not self.iso.text().strip():
             self.choose_iso()
             if not self.iso.text().strip():return
@@ -923,10 +929,15 @@ class Studio(QMainWindow):
         self.p["workdir"]=prefs().value("workdir","",type=str)
         tmp=tempfile.TemporaryDirectory();screens=[]
         for i in range(pages(self.p)):
-            p=str(Path(tmp.name)/f"menu{i}.png");self.render(i,True).save(p);bs=copy.deepcopy(buttons(self.p,i))
+            p=str(Path(tmp.name)/f"menu{i}.png")
+            if not self.render(i,True).save(p):tmp.cleanup();QMessageBox.warning(self,T("Export"),"Could not render menu");return
+            bs=copy.deepcopy(buttons(self.p,i))
             for b in bs:b["shape"]=shape_of(self.p,b);b["radius"]=SH.style_radius(b.get("style") or self.p["style"],b["h"])
             screens.append(dict(png=p,buttons=bs))
-        self.log.clear();self.build.setEnabled(False);self.build.setVisible(False);self.cancel_btn.setVisible(True);self.cancel_btn.setEnabled(True);self.progress.setRange(0,0);self.status_pill.setText(T("Exporting…"));self.worker=Worker(copy.deepcopy(self.p),screens,self.out.text() if mode in ("usb","both") else "",self.tools.text(),self.replace.isChecked(),tmp,self.iso.text().strip() if mode in ("iso","both") else None)
+        if mode=="hd":
+            from engine import CANCEL
+            CANCEL.clear()
+        self.log.clear();self.build.setEnabled(False);self.build.setVisible(False);self.cancel_btn.setVisible(True);self.cancel_btn.setEnabled(True);self.progress.setRange(0,0);self.status_pill.setText(T("Exporting…"));self.worker=Worker(copy.deepcopy(self.p),screens,self.out.text() if mode in ("usb","both","hd") else "",self.tools.text(),self.replace.isChecked(),tmp,self.iso.text().strip() if mode in ("iso","both") else None,hd=(mode=="hd"))
         self.worker.log.connect(self.log.appendPlainText);self.worker.step.connect(self.on_step);self.worker.done.connect(self.finished);self.worker.start()
     def on_step(self,a,b):
         self.progress.setRange(0,b);self.progress.setValue(a-1);self.status_pill.setText(f"{T('Exporting…')} {a}/{b}")
@@ -943,6 +954,7 @@ class Studio(QMainWindow):
             box=QMessageBox(self);box.setIcon(QMessageBox.Icon.Warning);box.setWindowTitle(T("Export failed"));box.setText(e.splitlines()[0]+"\n"+ "\n".join(e.splitlines()[-5:])[:650]);box.setDetailedText(e);box.setInformativeText("Log: "+str(Path.home()/".usb-menu-studio"/"export-log.txt"));box.exec()
         else:
             self.save_diagnostics();iso=self.worker.iso
+            if self.worker.hd:QMessageBox.information(self,T("Export complete"),T("USB HD created. Open USB_MENU in the compatible TV player."));return
             if not iso:QMessageBox.information(self,T("Export complete"),T("VIDEO_TS created on USB."));return
             box=QMessageBox(self);box.setIcon(QMessageBox.Icon.Information);box.setWindowTitle(T("Export complete"))
             box.setText(T("DVD ISO image created:")+"\n"+iso+"\n\n"+T("Burn it to a blank DVD and the menu opens automatically when the disc is inserted."))
@@ -958,9 +970,14 @@ class Studio(QMainWindow):
         except Exception as e:QMessageBox.warning(self,T("Burn to DVD…"),str(e))
     def target_changed(self,*_):
         mode=self.target.currentData()
-        for w in self.usb_row+[self.usb_label,self.replace]:w.setVisible(mode in ("usb","both"))
+        for w in self.usb_row+[self.usb_label]:w.setVisible(mode in ("usb","both","hd"))
+        if hasattr(self,"replace"):
+            self.replace.setVisible(mode in ("usb","both","hd"));self.replace.setText(T("Back up existing USB_MENU") if mode=="hd" else T("Back up existing VIDEO_TS"))
+        if hasattr(self,"hd_hint"):self.hd_hint.setVisible(mode=="hd")
+        if hasattr(self,"sub_burn"):
+            self.sub_burn.setEnabled(mode!="hd");self.audio_lang.setEnabled(mode!="hd");self.sub_lang.setEnabled(mode!="hd" and self.sub_burn.isChecked())
         for w in self.iso_row+[self.iso_label]:w.setVisible(mode in ("iso","both"))
-        if hasattr(self,"build"):self.build.setText(T({"usb":"CREATE DVD MENU ON USB","iso":"CREATE DVD ISO","both":"CREATE ON USB + ISO"}[mode]))
+        if hasattr(self,"build"):self.build.setText(T({"usb":"CREATE DVD MENU ON USB","iso":"CREATE DVD ISO","both":"CREATE ON USB + ISO","hd":"CREATE USB HD"}[mode]))
     def choose_iso(self):
         name=re.sub(r'[\\/:*?"<>|]+',"_",self.p.get("title") or "DVD").strip() or "DVD"
         p,_=QFileDialog.getSaveFileName(self,T("ISO file"),str(Path(self.iso.text()).parent/ (name+".iso")) if self.iso.text() else name+".iso","DVD ISO (*.iso)")
@@ -980,6 +997,7 @@ if __name__=="__main__":
             w.p["effect"]="glow";w.p["button_sound"]=True;w.sync();assert w.effect.currentData()=="glow"
             w.p["episode_names"]["a.mp4"]="Test title";assert META.natural_key("ep2.mp4")<META.natural_key("ep10.mp4")
             assert w.render(0).width()==960
+            w.target.setCurrentIndex(w.target.findData("hd"));assert w.build.text()==T("CREATE USB HD")
             assert w.findChildren(QTabWidget)
             w.toggle_preview();assert w.preview and w.preview_btn.isChecked();w.toggle_preview()
             # edits survive episode changes; inspector cannot push a button off-canvas; overlaps are detected
