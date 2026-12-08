@@ -21,3 +21,20 @@ for name,notes in [("01-Celestial",[131,165,196]),("02-Midnight",[110,131,165]),
     if out.exists():continue
     expr="+".join(f"0.045*sin(2*PI*{n}*t)*(0.65+0.35*sin(2*PI*t/4+{i}))" for i,n in enumerate(notes))
     subprocess.run([ff,"-y","-loglevel","error","-f","lavfi","-i",f"aevalsrc={expr}:s=44100:d=12","-af","afade=t=in:d=0.3,afade=t=out:st=11.7:d=0.3","-b:a","128k",str(out)],check=True)
+
+# Original button sounds and static backgrounds.
+import math, struct, wave
+from PIL import Image, ImageDraw
+for kind,hz,duration in [("focus",660,.09),("press",990,.15)]:
+    with wave.open(str(root/("button-"+kind+".wav")),"wb") as w:
+        w.setparams((1,2,22050,0,"NONE","not compressed"))
+        w.writeframes(b"".join(struct.pack("<h",int(7000*math.sin(2*math.pi*hz*i/22050)*(1-i/(22050*duration)))) for i in range(int(22050*duration))))
+for i,(name,bg,accent) in enumerate(spec):
+    for variant in range(2):
+        im=Image.new("RGB",(960,540),"#"+bg[2:]);d=ImageDraw.Draw(im)
+        c="#"+accent[2:]
+        if variant==0:
+            for n in range(1,12):d.ellipse((480-n*47,270-n*26,480+n*47,270+n*26),outline=c,width=2)
+        else:
+            for x in range(-540,960,72):d.line((x,540,x+540,0),fill=c,width=2)
+        im.save(root/(name+("-orbits" if variant==0 else "-lines")+".png"))
