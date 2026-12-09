@@ -143,6 +143,16 @@ def draw_artwork(q,im,r):
     w,h=im.width()*scale,im.height()*scale
     q.drawImage(QRectF(r.center().x()-w/2,r.center().y()-h/2,w,h),im)
 
+def button_text_layout(p,b):
+    r=rect(b);text=(b.get("icon","")+" "+b["label"]).strip()
+    size=int(b.get("text_size",0) or 0)
+    if size<=0:size=min(p["fontSize"],max(12,int(r.width()/max(1,len(text))*1.05)))
+    thumbnail=bool(b.get("image")) and is_episode_thumbnail(p,b)
+    tr=QRectF(r.x()+4,r.bottom()-38,r.width()-8,38) if thumbnail else r
+    tr=tr.translated(int(b.get("text_x",0)),int(b.get("text_y",0)))
+    font=QFont(p["font"],max(6,min(144,size)),QFont.Weight.Bold)
+    return text,font,tr
+
 def draw(q,p,i,selected=-1,frame=None,exporting=False,phase=None):
     q.setRenderHint(QPainter.RenderHint.Antialiasing)
     q.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
@@ -178,12 +188,12 @@ def draw(q,p,i,selected=-1,frame=None,exporting=False,phase=None):
             q.setBrush(g);q.drawPath(path)
         elif st=="minimal":
             q.setPen(QPen(a,3));q.drawLine(r.bottomLeft(),r.bottomRight())
-        text=(b.get("icon","")+" "+b["label"]).strip()
-        size=min(p["fontSize"],max(12,int(r.width()/max(1,len(text))*1.05)))
-        q.setFont(QFont(p["font"],size,QFont.Weight.Bold));tr=QRectF(r.x()+4,r.bottom()-38,r.width()-8,38) if thumbnail else r
+        text,font,tr=button_text_layout(p,b)
+        q.setFont(font)
+        flags=Qt.AlignmentFlag.AlignCenter|Qt.TextFlag.TextDontClip
         if p["shadow"]:
-            q.setPen(QColor(0,0,0,150));q.drawText(tr.translated(2,2),Qt.AlignmentFlag.AlignCenter,text)
-        q.setPen(fg);q.drawText(tr,Qt.AlignmentFlag.AlignCenter,text)
+            q.setPen(QColor(0,0,0,150));q.drawText(tr.translated(2,2),flags,text)
+        q.setPen(fg);q.drawText(tr,flags,text)
         if not exporting and j in problems(p,i):
             q.setBrush(Qt.BrushStyle.NoBrush);q.setPen(QPen(QColor("#ff4d5e"),3,Qt.PenStyle.DashLine));q.drawRect(r.adjusted(-3,-3,3,3))
         if j==selected and not exporting:
@@ -230,18 +240,42 @@ class Canvas(QWidget):
         s,x,y=self.geometry_scale();return ((e.position().x()-x)/s,(e.position().y()-y)/s)
     def mousePressEvent(self,e):
         self.setFocus();x,y=self.point(e)
+        if not self.owner.preview and self.owner.text_move.isChecked():
+            b=self.owner.current()
+            if b:
+                text,font,tr=button_text_layout(self.owner.p,b)
+                from PySide6.QtGui import QFontMetricsF
+                bounds=QFontMetricsF(font).boundingRect(tr, int(Qt.AlignmentFlag.AlignCenter),text)
+                if bounds.adjusted(-8,-8,8,8).contains(QPointF(x,y)) or tr.contains(QPointF(x,y)):
+                    self.drag=("text",x,y,b.get("text_x",0),b.get("text_y",0));return
         for j,b in reversed(list(enumerate(self.owner.bs()))):
             if b["x"]<=x<=b["x"]+b["w"] and b["y"]<=y<=b["y"]+b["h"]:
                 changed=self.owner.selected!=j;self.owner.selected=j;self.owner.props();self.update()
                 if changed:self.owner.play_button_sound("focus")
                 if self.owner.preview:self.owner.activate();return
-                self.drag=(x-b["x"],y-b["y"]);return
+                if self.owner.text_move.isChecked():self.drag=("text",x,y,b.get("text_x",0),b.get("text_y",0))
+                else:self.drag=("button",x-b["x"],y-b["y"])
+                return
     def mouseMoveEvent(self,e):
         if self.drag is None:return
         b=self.owner.current()
         if b:
-            x,y=self.point(e);b["x"]=int(max(0,min(960-b["w"],x-self.drag[0])));b["y"]=int(max(0,min(540-b["h"],y-self.drag[1])));self.owner.props();self.update()
+            x,y=self.point(e)
+            if self.drag[0]=="text":
+                _,sx,sy,ox,oy=self.drag
+                b["text_x"]=max(-960,min(960,round(ox+x-sx)));b["text_y"]=max(-540,min(540,round(oy+y-sy)))
+            else:
+                b["x"]=int(max(0,min(960-b["w"],x-self.drag[1])));b["y"]=int(max(0,min(540-b["h"],y-self.drag[2])))
+            self.owner.props();self.update()
     def mouseReleaseEvent(self,e):self.drag=None
+    def wheelEvent(self,e):
+        if not self.owner.preview and (self.owner.text_move.isChecked() or e.modifiers() & Qt.KeyboardModifier.ControlModifier):
+            b=self.owner.current()
+            if b:
+                _,font,_=button_text_layout(self.owner.p,b)
+                delta=1 if e.angleDelta().y()>0 else -1
+                self.owner.edit("text_size",max(6,min(144,font.pointSize()+delta)));self.owner.props();e.accept();return
+        super().wheelEvent(e)
     def keyPressEvent(self,e):
         if e.key() in (Qt.Key.Key_Left,Qt.Key.Key_Up,Qt.Key.Key_Right,Qt.Key.Key_Down):
             n=len(self.owner.bs())
@@ -538,6 +572,15 @@ class Studio(QMainWindow):
             l=QLabel(k.upper());l.setObjectName("Muted");l.setFixedWidth(16)
             g.addWidget(l,n//2,(n%2)*2);g.addWidget(s,n//2,(n%2)*2+1)
         f.addRow(g)
+        f=card(T("Button text controls"),rl)
+        self.text_size=spin(0,144," pt");self.text_size.setSpecialValueText(T("Automatic"));self.text_size.valueChanged.connect(lambda v:self.edit("text_size",v))
+        f.addRow(label(T("Button font size")),self.text_size)
+        self.text_x=spin(-960,960," px");self.text_x.valueChanged.connect(lambda v:self.edit("text_x",v))
+        self.text_y=spin(-540,540," px");self.text_y.valueChanged.connect(lambda v:self.edit("text_y",v))
+        f.addRow(label(T("Text horizontal offset")),self.text_x);f.addRow(label(T("Text vertical offset")),self.text_y)
+        self.text_move=QCheckBox(T("Drag text only"));f.addRow(self.text_move)
+        hint=label(T("Drag text in the preview. Use the mouse wheel to resize in text mode."));hint.setWordWrap(True);f.addRow(hint)
+        reset=QPushButton(T("Reset text position and size"));reset.clicked.connect(self.reset_button_text);f.addRow(reset)
         f=card(T("Button image"),rl);h=QHBoxLayout();h.setSpacing(6)
         b=QPushButton(icon("image"),T("Choose button PNG"));b.clicked.connect(self.button_image);h.addWidget(b,1)
         c=QPushButton(icon("x"),"");c.setObjectName("IconBtn");c.setToolTip(T("Clear button PNG"));c.clicked.connect(lambda:(self.edit("image",""),self.canvas.update()));h.addWidget(c);f.addRow(h)
@@ -754,9 +797,15 @@ class Studio(QMainWindow):
             it=QListWidgetItem(icon("film","#6f7b90"),f"{n:02d}   {self.p.get('episode_names',{}).get(path) or Path(path).name}");it.setToolTip(path);self.list.addItem(it)
         self.page=min(self.page,pages(self.p)-1);self.pagebox.clear();self.pagebox.addItems([self.ui_page(i) for i in range(pages(self.p))]);self.pagebox.setCurrentIndex(self.page)
         self.loading=False;self.target_changed();self.props();self.update_info();self.canvas.update()
+    def reset_button_text(self):
+        b=self.current()
+        if b:
+            for key in ("text_size","text_x","text_y"):b.pop(key,None)
+            self.props();self.canvas.update()
     def props(self):
         b=self.current();self.loading=True
         if b:
+            self.text_size.setValue(b.get("text_size",0));self.text_x.setValue(b.get("text_x",0));self.text_y.setValue(b.get("text_y",0))
             self.label.setText(b["label"])
             for k in ("x","y","w","h"):self.controls[k].setValue(b[k])
             self.icon.setCurrentText(b.get("icon",""));self.override.setCurrentIndex(([""]+STYLES).index(b.get("style","")));self.shape_override.setCurrentIndex(max(0,self.shape_override.findData(b.get("shape",""))))
@@ -1123,6 +1172,12 @@ if __name__=="__main__":
             w.p["effect"]="glow";w.p["button_sound"]=True;w.sync();assert w.effect.currentData()=="glow"
             w.p["episode_names"]["a.mp4"]="Test title";assert META.natural_key("ep2.mp4")<META.natural_key("ep10.mp4")
             assert w.render(0).width()==960
+            b=w.current();old_rect=rect(b);_,_,base_text=button_text_layout(w.p,b)
+            w.edit("text_size",42);w.edit("text_x",19);w.edit("text_y",-8)
+            _,font,offset_rect=button_text_layout(w.p,b)
+            assert font.pointSize()==42 and offset_rect==base_text.translated(19,-8) and rect(b)==old_rect
+            w.props();assert w.text_size.value()==42 and w.text_x.value()==19 and w.text_y.value()==-8
+            w.reset_button_text();assert w.text_size.value()==0 and w.text_x.value()==0 and w.text_y.value()==0
             with tempfile.TemporaryDirectory() as td:
                 art=QImage(380,66,QImage.Format.Format_ARGB32);art.fill(QColor("#f88020"));art.setPixelColor(0,0,Qt.GlobalColor.transparent)
                 png=str(Path(td)/"button.png");assert art.save(png)

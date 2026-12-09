@@ -27,3 +27,5 @@ In USB HD Export, choose a custom cover image (PNG/JPG/WebP/BMP) or reset to aut
 Episode renaming: select a single episode and click Rename episode, double-click its list entry, or press F2 while the list has focus. The display name is stored in the project, updates linked menu buttons and USB HD manifest names, and leaves source media unchanged. Clear the name to restore the automatic filename-derived label.
 
 Custom button artwork (Choose button PNG) now preserves the full image and transparency without a dark overlay or clipping to the preset shape. Text is centered; episode thumbnails retain their separate caption strip. The fix applies to editor preview, rendered PNG, DVD and USB HD menu export.
+
+Per-button typography: choose a button, set its independent font size (0 = automatic), horizontal and vertical pixel offsets, or enable Drag text only to move the label with the mouse. Scroll in text mode (or Ctrl+wheel) to change size. Reset restores automatic sizing and centered/default caption position. Text settings persist in projects and apply to all rendered export formats.
