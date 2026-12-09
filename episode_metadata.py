@@ -46,3 +46,16 @@ def still(path,root):
 
 def validate_token(token):
     return bool(request("configuration",token,{}).get("images"))
+
+def find_poster(token,title,lang,prefer_tv=True):
+    """Only accept a normalized title match; avoid attaching unrelated artwork."""
+    def norm(s):return "".join(c for c in str(s or "").casefold() if c.isalnum())
+    query=re.sub(r"\s*[-–:]?\s*(?:season|الموسم|disc|disk|قرص)\s*\d+.*$","",title,flags=re.I).strip() or title
+    if not query.strip():return ""
+    for language in dict.fromkeys([locale(lang),"en-US"]):
+        for kind in (("tv","movie") if prefer_tv else ("movie","tv")):
+            rows=request("search/"+kind,token,dict(query=query,language=language,include_adult="false")).get("results",[])
+            for r in rows:
+                if r.get("poster_path") and any(norm(r.get(k))==norm(query) for k in ("name","original_name","title","original_title")):
+                    return r["poster_path"]
+    return ""

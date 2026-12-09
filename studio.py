@@ -37,7 +37,7 @@ def button(label,x,y,w,h,action,icon=""):
 def fresh():
     return dict(title="DRAGON BALL Z",template=0,bg="#1b1227",accent="#ff903a",text="#fff4dc",style="comic",
         font="Segoe UI",fontSize=28,shadow=True,highlight="#ffd62d",pressed="#ff641e",background="",motion="",music="",intro="",
-        duration=30,format="ntsc",episodes=[],custom=[],layouts={},thumbs={},episode_names={},shape="rect",effect="none",button_sound=False,audioLang="ara",subMode="burn",subLang="ara")
+        duration=30,format="ntsc",episodes=[],custom=[],layouts={},thumbs={},episode_names={},shape="rect",effect="none",button_sound=False,hd_folder="",tmdb_poster="",tmdb_poster_title="",audioLang="ara",subMode="burn",subLang="ara")
 def epages(p):return max(1,math.ceil(len(p["episodes"])/8))
 def pages(p):return 1+epages(p)+len(p["custom"])
 def ep_label(p,k):
@@ -228,13 +228,25 @@ class Canvas(QWidget):
         else:super().keyPressEvent(e)
 class Worker(QThread):
     log=Signal(str);done=Signal(str);step=Signal(int,int)
-    def __init__(self,p,s,out,custom,replace,tmp,iso=None,hd=False):
-        super().__init__();self.args=(p,s,out,custom,replace);self.tmp=tmp;self.iso=iso;self.hd=hd
+    def __init__(self,p,s,out,custom,replace,tmp,iso=None,hd=False,cover=None):
+        super().__init__();self.args=(p,s,out,custom,replace);self.tmp=tmp;self.iso=iso;self.hd=hd;self.cover=cover;self.locale=lang();self.destination=None
     def run(self):
         try:
             if self.hd:
                 from engine import CANCEL
-                HD.export_hd(self.args[0],self.args[1],self.args[2],self.args[4],log=self.log.emit,progress=self.step.emit,cancel=CANCEL.is_set)
+                project=self.args[0]
+                project["export_cover"]=str(self.cover or "")
+                try:
+                    token=CREDS.effective()
+                    poster=project.get("tmdb_poster","") if project.get("tmdb_poster_title")==project.get("title") else ""
+                    if token and not poster and not CANCEL.is_set():
+                        self.log.emit("TMDB: searching cover")
+                        poster=META.find_poster(token,project.get("title",""),self.locale,len(project["episodes"])>1)
+                    if poster and not CANCEL.is_set():
+                        project["export_cover"]=str(META.still(poster,self.tmp.name))
+                        self.log.emit("TMDB: cover downloaded")
+                except Exception:self.log.emit("TMDB cover unavailable; using menu image")
+                self.destination=HD.export_hd(project,self.args[1],self.args[2],self.args[4],log=self.log.emit,progress=self.step.emit,cancel=CANCEL.is_set)
             else:export(*self.args,log=self.log.emit,progress=self.step.emit,iso=self.iso)
             self.done.emit("")
         except Cancelled:self.done.emit("__cancelled__")
@@ -513,6 +525,8 @@ class Studio(QMainWindow):
         self.iso=QLineEdit();self.iso.setPlaceholderText("D:\\MyDVD.iso");self.iso.addAction(icon("save","#6f7b90"),QLineEdit.ActionPosition.LeadingPosition)
         b=QPushButton(icon("folder"),"");b.setObjectName("IconBtn");b.setToolTip(T("Browse"));h=QHBoxLayout();h.setSpacing(6);h.addWidget(self.iso,1);h.addWidget(b)
         self.iso_label=label(T("ISO file"));build.addRow(self.iso_label,h);b.clicked.connect(self.choose_iso);self.iso_row=[self.iso,b]
+        self.hd_name=QLineEdit();self.hd_name_label=label(T("USB HD folder name"));build.addRow(self.hd_name_label,self.hd_name)
+        self.hd_name.setToolTip(T("Leave empty to use the disc title."));self.hd_name.textChanged.connect(lambda v:self.setp("hd_folder",v))
         self.target.currentIndexChanged.connect(self.target_changed);self.target.setCurrentIndex(max(0,self.target.findData(prefs().value("target","hd",type=str))))
         self.tools=QLineEdit();self.tools.setPlaceholderText(T("Auto-detect"));self.tools.addAction(icon("tool","#6f7b90"),QLineEdit.ActionPosition.LeadingPosition)
         b=QPushButton(icon("folder"),"");b.setObjectName("IconBtn");b.setToolTip(T("Browse"));c=QPushButton(T("Check"));h=QHBoxLayout();h.setSpacing(6);h.addWidget(self.tools,1);h.addWidget(b);h.addWidget(c);build.addRow(label(T("Tools folder")),h);b.clicked.connect(lambda:self.choose_folder(self.tools));c.clicked.connect(self.check_tools)
@@ -629,7 +643,9 @@ class Studio(QMainWindow):
     def bs(self):return buttons(self.p,self.page)
     def current(self):return self.bs()[self.selected] if 0<=self.selected<len(self.bs()) else None
     def setp(self,k,v):
-        if not self.loading:self.p[k]=v;self.canvas.update()
+        if not self.loading:
+            self.p[k]=v;self.canvas.update()
+            if k=="title" and hasattr(self,"hd_name"):self.hd_name.setPlaceholderText(v or "USB_MENU")
     def edit(self,k,v):
         b=self.current()
         if self.loading or b is None or v is None:return
@@ -663,7 +679,7 @@ class Studio(QMainWindow):
         if not QMediaDevices.audioOutputs():QMessageBox.warning(self,T("Menu music"),T("No audio output device found"));return
         self.pick_audio_device();self.audioout.setMuted(False);self.audio_wanted=True;self.audio.play()
     def sync(self):
-        self.loading=True;self.title.setText(self.p["title"]);self.theme.setCurrentIndex(self.p["template"]);self.style.setCurrentIndex(STYLES.index(self.p["style"]))
+        self.loading=True;self.hd_name.setText(self.p.get("hd_folder",""));self.hd_name.setPlaceholderText(self.p["title"] or "USB_MENU");self.title.setText(self.p["title"]);self.theme.setCurrentIndex(self.p["template"]);self.style.setCurrentIndex(STYLES.index(self.p["style"]))
         self.font.setCurrentFont(QFont(self.p["font"]));self.size.setValue(self.p["fontSize"]);self.shadow.setChecked(self.p["shadow"]);self.duration.setValue(self.p["duration"]);self.format.setCurrentText(self.p["format"])
         for k in ("bg","accent","text","highlight","pressed"):self.controls[k].setToolTip(self.p[k].upper());self.controls[k].setStyleSheet("background:"+self.p[k])
         for k in ("background","motion","music","intro"):self.controls[k].setText(self.p[k])
@@ -675,7 +691,7 @@ class Studio(QMainWindow):
         for n,path in enumerate(self.p["episodes"],1):
             it=QListWidgetItem(icon("film","#6f7b90"),f"{n:02d}   {self.p.get('episode_names',{}).get(path) or Path(path).name}");it.setToolTip(path);self.list.addItem(it)
         self.page=min(self.page,pages(self.p)-1);self.pagebox.clear();self.pagebox.addItems([self.ui_page(i) for i in range(pages(self.p))]);self.pagebox.setCurrentIndex(self.page)
-        self.loading=False;self.props();self.update_info();self.canvas.update()
+        self.loading=False;self.target_changed();self.props();self.update_info();self.canvas.update()
     def props(self):
         b=self.current();self.loading=True
         if b:
@@ -876,6 +892,7 @@ class Studio(QMainWindow):
             if not ok:return
             if QMessageBox.question(self,"TMDB",T("Match files in their current order? Existing episode names and images will be replaced where available."))!=QMessageBox.StandardButton.Yes:return
             with META.busy(self):data=META.season(token.strip(),shows[labels.index(choice)]["id"],season,lang())
+            self.p["tmdb_poster"]=shows[labels.index(choice)].get("poster_path") or "";self.p["tmdb_poster_title"]=self.p["title"]
             root=Path.home()/".usb-menu-studio"/"tmdb";root.mkdir(parents=True,exist_ok=True)
             names=self.p.setdefault("episode_names",{});thumbs=self.p["thumbs"];count=0;image_count=0;failures=0
             progress=QProgressDialog(T("Fetching episode images…"),T("Cancel"),0,len(self.p["episodes"]),self);progress.setWindowModality(Qt.WindowModality.ApplicationModal);progress.setMinimumDuration(0)
@@ -931,6 +948,9 @@ class Studio(QMainWindow):
             self.pagebox.setCurrentIndex([self.ui_page(i) for i in range(pages(self.p))].index(bad[0]));return
         missing=[x for x in self.p["episodes"] if not Path(x).is_file()]
         if missing:QMessageBox.warning(self,T("Export"),T("These files were not found:")+"\n\n"+"\n".join(missing[:15]));return
+        if mode=="hd":
+            try:HD.folder_name(self.p)
+            except ValueError as e:QMessageBox.warning(self,T("Export"),str(e));return
         self.p["workdir"]=prefs().value("workdir","",type=str)
         tmp=tempfile.TemporaryDirectory();screens=[]
         for i in range(pages(self.p)):
@@ -942,7 +962,10 @@ class Studio(QMainWindow):
         if mode=="hd":
             from engine import CANCEL
             CANCEL.clear()
-        self.log.clear();self.build.setEnabled(False);self.build.setVisible(False);self.cancel_btn.setVisible(True);self.cancel_btn.setEnabled(True);self.progress.setRange(0,0);self.status_pill.setText(T("Exporting…"));self.worker=Worker(copy.deepcopy(self.p),screens,self.out.text() if mode in ("usb","both","hd") else "",self.tools.text(),self.replace.isChecked(),tmp,self.iso.text().strip() if mode in ("iso","both") else None,hd=(mode=="hd"))
+            cover=Path(tmp.name)/"cover.png"
+            self.render(0,False).save(str(cover))
+        else:cover=None
+        self.log.clear();self.build.setEnabled(False);self.build.setVisible(False);self.cancel_btn.setVisible(True);self.cancel_btn.setEnabled(True);self.progress.setRange(0,0);self.status_pill.setText(T("Exporting…"));self.worker=Worker(copy.deepcopy(self.p),screens,self.out.text() if mode in ("usb","both","hd") else "",self.tools.text(),self.replace.isChecked(),tmp,self.iso.text().strip() if mode in ("iso","both") else None,hd=(mode=="hd"),cover=cover)
         self.worker.log.connect(self.log.appendPlainText);self.worker.step.connect(self.on_step);self.worker.done.connect(self.finished);self.worker.start()
     def on_step(self,a,b):
         self.progress.setRange(0,b);self.progress.setValue(a-1);self.status_pill.setText(f"{T('Exporting…')} {a}/{b}")
@@ -959,7 +982,7 @@ class Studio(QMainWindow):
             box=QMessageBox(self);box.setIcon(QMessageBox.Icon.Warning);box.setWindowTitle(T("Export failed"));box.setText(e.splitlines()[0]+"\n"+ "\n".join(e.splitlines()[-5:])[:650]);box.setDetailedText(e);box.setInformativeText("Log: "+str(Path.home()/".usb-menu-studio"/"export-log.txt"));box.exec()
         else:
             self.save_diagnostics();iso=self.worker.iso
-            if self.worker.hd:QMessageBox.information(self,T("Export complete"),T("USB HD created. Open USB_MENU in the compatible TV player."));return
+            if self.worker.hd:QMessageBox.information(self,T("Export complete"),T("USB HD created. Open this folder in the compatible TV player:")+"\n"+str(self.worker.destination));return
             if not iso:QMessageBox.information(self,T("Export complete"),T("VIDEO_TS created on USB."));return
             box=QMessageBox(self);box.setIcon(QMessageBox.Icon.Information);box.setWindowTitle(T("Export complete"))
             box.setText(T("DVD ISO image created:")+"\n"+iso+"\n\n"+T("Burn it to a blank DVD and the menu opens automatically when the disc is inserted."))
@@ -976,8 +999,10 @@ class Studio(QMainWindow):
     def target_changed(self,*_):
         mode=self.target.currentData()
         for w in self.usb_row+[self.usb_label]:w.setVisible(mode in ("usb","both","hd"))
+        if hasattr(self,"hd_name"):
+            self.hd_name.setVisible(mode=="hd");self.hd_name_label.setVisible(mode=="hd")
         if hasattr(self,"replace"):
-            self.replace.setVisible(mode in ("usb","both","hd"));self.replace.setText(T("Back up existing USB_MENU") if mode=="hd" else T("Back up existing VIDEO_TS"))
+            self.replace.setVisible(mode in ("usb","both","hd"));self.replace.setText(T("Back up existing USB HD menu") if mode=="hd" else T("Back up existing VIDEO_TS"))
         if hasattr(self,"hd_hint"):self.hd_hint.setVisible(mode=="hd")
         if hasattr(self,"sub_burn"):
             self.sub_burn.setEnabled(mode!="hd");self.audio_lang.setEnabled(mode!="hd");self.sub_lang.setEnabled(mode!="hd" and self.sub_burn.isChecked())

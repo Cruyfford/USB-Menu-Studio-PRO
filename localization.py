@@ -247,7 +247,10 @@ AR = {
   "TMDB connected. Key saved on this PC.": "تم الاتصال بـ TMDB وحفظ المفتاح على هذا الكمبيوتر.",
   "USB HD (original video quality)": "USB HD (جودة الفيديو الأصلية)",
   "CREATE USB HD": "إنشاء قائمة USB HD",
-  "Back up existing USB_MENU": "نسخ احتياطي لمجلد USB_MENU الموجود",
+  "USB HD folder name": "اسم مجلد USB HD",
+  "Leave empty to use the disc title.": "اتركه فارغاً لاستخدام عنوان القرص تلقائياً.",
+  "Back up existing USB HD menu": "نسخ احتياطي للقائمة الموجودة بالاسم نفسه",
+  "USB HD created. Open this folder in the compatible TV player:": "تم إنشاء USB HD. افتح هذا المجلد في مشغل التلفاز المتوافق:",
   "USB HD copies videos without conversion. Requires DiscPlayer-TV Premium with USB HD support.": "ينسخ الفيديو دون تحويل. يحتاج مشغل DiscPlayer-TV Premium الداعم لـ USB HD.",
   "USB HD created. Open USB_MENU in the compatible TV player.": "تم إنشاء USB HD. افتح USB_MENU في مشغل التلفاز المتوافق."
 }

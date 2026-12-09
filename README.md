@@ -19,3 +19,5 @@ No Cloudflare account or proxy is required. GitHub Actions reads TMDB_API_TOKEN 
 
 ### USB HD
 Choose USB HD in Output to copy original videos, companion subtitles, menu PNGs and optional motion/music/intro to USB_MENU/menu.json. No DVD conversion or large working folder. Existing USB_MENU is backed up only with consent. Requires matching DiscPlayer-TV Premium USB HD support. DVD/ISO remain available. Menu PNG is 960x540; original video resolution is preserved, playback depends on the device. DVD subtitle burning is disabled in this mode.
+
+USB HD folder names default to the disc title; enter a custom name in Export → USB HD folder name. Multiple menus may coexist. A selected TMDB series poster or exact title lookup is copied into the export as cover.jpg/png/webp (fallback: rendered menu). The manifest references it; the updated TV browser displays it offline. Existing USB_MENU folders remain supported. Unrelated directories cannot be replaced; existing menus can be backed up explicitly.
