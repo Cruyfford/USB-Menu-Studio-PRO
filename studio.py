@@ -99,7 +99,7 @@ def defaults(p,i):
     for j,path in enumerate(p["episodes"][(i-1)*8:i*8]):
         k=(i-1)*8+j+1
         b=button(ep_label(p,k),40+(j%4)*225,110+(j//4)*155,205,130,f"episode:{k}")
-        b["image"]=p["thumbs"].get(path,"");bs.append(b)
+        b["image"]=p["thumbs"].get(path,"");b["image_mode"]="thumbnail" if b["image"] else "";bs.append(b)
     bs.append(button("Main menu",40,460,220,50,"menu:1","⌂"))
     if i>1:bs.append(button("Previous",300,460,170,50,f"menu:{i}","◀"))
     if i<n:bs.append(button("Next",740,460,170,50,f"menu:{i+2}","»"))
@@ -125,6 +125,24 @@ def draw_cover(q,im,r):
     w,h=im.width(),im.height();scale=max(r.width()/w,r.height()/h)
     sw,sh=r.width()/scale,r.height()/scale
     q.drawImage(r,im,QRectF((w-sw)/2,(h-sh)/2,sw,sh))
+def is_episode_thumbnail(p,b):
+    mode=b.get("image_mode")
+    if mode in ("thumbnail","artwork"):return mode=="thumbnail"
+    # Legacy projects: only a matching generated thumbnail gets the caption strip.
+    action=b.get("action","")
+    if action.startswith("episode:"):
+        try:
+            n=int(action[8:])
+            if 1<=n<=len(p["episodes"]):return bool(b.get("image")) and b["image"]==p.get("thumbs",{}).get(p["episodes"][n-1])
+        except (ValueError,IndexError):pass
+    return False
+
+def draw_artwork(q,im,r):
+    if im.isNull():return
+    scale=min(r.width()/im.width(),r.height()/im.height())
+    w,h=im.width()*scale,im.height()*scale
+    q.drawImage(QRectF(r.center().x()-w/2,r.center().y()-h/2,w,h),im)
+
 def draw(q,p,i,selected=-1,frame=None,exporting=False,phase=None):
     q.setRenderHint(QPainter.RenderHint.Antialiasing)
     q.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
@@ -144,8 +162,13 @@ def draw(q,p,i,selected=-1,frame=None,exporting=False,phase=None):
         r=rect(b);st=b.get("style") or p["style"];a=color(p["accent"]);fg=color(p["text"])
         q.setPen(Qt.PenStyle.NoPen)
         path=shape_path(p,b,r)
+        thumbnail=bool(b.get("image")) and is_episode_thumbnail(p,b)
         if b.get("image"):
-            q.save();q.setClipPath(path);draw_cover(q,QImage(b["image"]),r);q.fillRect(QRectF(r.x(),r.bottom()-38,r.width(),38),QColor(0,0,0,175));q.restore()
+            if thumbnail:
+                q.save();q.setClipPath(path);draw_cover(q,QImage(b["image"]),r);q.fillRect(QRectF(r.x(),r.bottom()-38,r.width(),38),QColor(0,0,0,175));q.restore()
+            else:
+                # Custom button art owns its alpha/shape; never crop or dim it.
+                draw_artwork(q,QImage(b["image"]),r)
         elif st not in ("text","minimal"):
             g=QLinearGradient(r.topLeft(),r.bottomLeft())
             if st in ("solid","comic","retro"):g.setColorAt(0,a.lighter(110));g.setColorAt(1,a.darker(110));fg=QColor("#141820")
@@ -157,7 +180,7 @@ def draw(q,p,i,selected=-1,frame=None,exporting=False,phase=None):
             q.setPen(QPen(a,3));q.drawLine(r.bottomLeft(),r.bottomRight())
         text=(b.get("icon","")+" "+b["label"]).strip()
         size=min(p["fontSize"],max(12,int(r.width()/max(1,len(text))*1.05)))
-        q.setFont(QFont(p["font"],size,QFont.Weight.Bold));tr=QRectF(r.x()+4,r.bottom()-38,r.width()-8,38) if b.get("image") else r
+        q.setFont(QFont(p["font"],size,QFont.Weight.Bold));tr=QRectF(r.x()+4,r.bottom()-38,r.width()-8,38) if thumbnail else r
         if p["shadow"]:
             q.setPen(QColor(0,0,0,150));q.drawText(tr.translated(2,2),Qt.AlignmentFlag.AlignCenter,text)
         q.setPen(fg);q.drawText(tr,Qt.AlignmentFlag.AlignCenter,text)
@@ -668,6 +691,7 @@ class Studio(QMainWindow):
         b=self.current()
         if self.loading or b is None or v is None:return
         b[k]=v
+        if k=="image":b["image_mode"]="artwork" if v else ""
         if k in ("x","y","w","h"):
             # keep the button inside the 960x540 canvas
             b["w"]=min(b["w"],960);b["h"]=min(b["h"],540);b["x"]=max(0,min(b["x"],960-b["w"]));b["y"]=max(0,min(b["y"],540-b["h"]))
@@ -971,7 +995,8 @@ class Studio(QMainWindow):
                     for b in buttons(self.p,i):
                         if b.get("action")==f"episode:{n+1}":
                             if path in names:b["label"]=ep_label(self.p,n+1)
-                            if path in thumbs:b["image"]=thumbs[path]
+                            if path in thumbs and (not b.get("image") or is_episode_thumbnail(self.p,b) or b.get("image_mode")=="thumbnail"):
+                                b["image"]=thumbs[path];b["image_mode"]="thumbnail"
             progress.close();self.sync();QMessageBox.information(self,"TMDB",f"{T('Episode names')}: {count} / {T('Images')}: {image_count} / {T('Image errors')}: {failures}\nThis product uses the TMDB API but is not endorsed or certified by TMDB.")
         except Exception as e:QMessageBox.warning(self,"TMDB",str(e))
     def thumbnails(self):
@@ -993,7 +1018,9 @@ class Studio(QMainWindow):
         for i in range(1,1+max(1,math.ceil(len(self.p["episodes"])/8))):
             for b in buttons(self.p,i):
                 if b["action"].startswith("episode:"):
-                    path=self.p["episodes"][int(b["action"][8:])-1];b["image"]=self.p["thumbs"].get(path,"")
+                    path=self.p["episodes"][int(b["action"][8:])-1]
+                    if not b.get("image") or is_episode_thumbnail(self.p,b) or b.get("image_mode")=="thumbnail":
+                        b["image"]=self.p["thumbs"].get(path,"");b["image_mode"]="thumbnail"
         self.canvas.update()
     def start_export(self):
         if self.worker and self.worker.isRunning():return
@@ -1096,6 +1123,17 @@ if __name__=="__main__":
             w.p["effect"]="glow";w.p["button_sound"]=True;w.sync();assert w.effect.currentData()=="glow"
             w.p["episode_names"]["a.mp4"]="Test title";assert META.natural_key("ep2.mp4")<META.natural_key("ep10.mp4")
             assert w.render(0).width()==960
+            with tempfile.TemporaryDirectory() as td:
+                art=QImage(380,66,QImage.Format.Format_ARGB32);art.fill(QColor("#f88020"));art.setPixelColor(0,0,Qt.GlobalColor.transparent)
+                png=str(Path(td)/"button.png");assert art.save(png)
+                test=fresh();b=button("",72,390,380,66,"all");b["image"]=png;test["layouts"]={"0":[b]}
+                rendered=QImage(960,540,QImage.Format.Format_ARGB32);rendered.fill(Qt.GlobalColor.transparent)
+                painter=QPainter(rendered);draw(painter,test,0,exporting=True);painter.end()
+                assert rendered.pixelColor(260,450).name()=="#f88020", "Custom button bottom was darkened"
+                assert rendered.pixelColor(260,400).name()=="#f88020"
+                test["episodes"]=["episode.mkv"];test["thumbs"]={"episode.mkv":png};b["action"]="episode:1"
+                assert is_episode_thumbnail(test,b)
+                b["image_mode"]="artwork";assert not is_episode_thumbnail(test,b)
             w.target.setCurrentIndex(w.target.findData("hd"));assert w.build.text()==T("CREATE USB HD")
             w.export_tabs.setCurrentIndex(1)
             w.p["hd_cover"]="a"*150+".jpg";w.refresh_hd_cover();a.processEvents()
