@@ -190,7 +190,7 @@ def draw(q,p,i,selected=-1,frame=None,exporting=False,phase=None):
             q.setPen(QPen(a,3));q.drawLine(r.bottomLeft(),r.bottomRight())
         text,font,tr=button_text_layout(p,b)
         q.setFont(font)
-        flags=Qt.AlignmentFlag.AlignCenter|Qt.TextFlag.TextDontClip
+        flags=int(Qt.AlignmentFlag.AlignCenter)|int(Qt.TextFlag.TextDontClip)
         if p["shadow"]:
             q.setPen(QColor(0,0,0,150));q.drawText(tr.translated(2,2),flags,text)
         q.setPen(fg);q.drawText(tr,flags,text)
