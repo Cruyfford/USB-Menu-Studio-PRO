@@ -402,13 +402,14 @@ class Studio(QMainWindow):
         left=QTabWidget();right=QTabWidget();middle=QFrame();middle.setObjectName("Stage");ml=QVBoxLayout(middle);ml.setContentsMargins(14,12,14,12);ml.setSpacing(10)
         def tab(parent,title,ic):
             w=QWidget();layout=QVBoxLayout(w);layout.setContentsMargins(2,6,6,6);layout.setSpacing(12)
-            sc=QScrollArea();sc.setWidgetResizable(True);sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff);sc.setWidget(w)
+            sc=QScrollArea();sc.setWidgetResizable(True);sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded if title=="Export" else Qt.ScrollBarPolicy.ScrollBarAlwaysOff);sc.setWidget(w)
+            if title=="Export":self.export_scroll=sc;self.export_tabs=parent
             parent.addTab(sc,icon(ic),T(title));return layout
         ll=tab(left,"Design","layers");media_layout=tab(left,"Media","film");episodes_layout=tab(left,"Episodes","menu")
         rl=tab(right,"Buttons","tool");build_layout=tab(right,"Export","usb")
         for t in (left,right):t.setMinimumWidth(325);t.setMaximumWidth(430);t.tabBar().setExpanding(True);t.tabBar().setUsesScrollButtons(False);t.setIconSize(QSize(16,16))
         splitter.addWidget(left);splitter.addWidget(middle);splitter.addWidget(right);splitter.setChildrenCollapsible(False);splitter.setSizes([340,760,340]);splitter.setStretchFactor(1,1)
-        cta.clicked.connect(lambda:(right.setCurrentIndex(1),self.out.setFocus()))
+        self.export_cta=cta;cta.clicked.connect(lambda:(right.setCurrentIndex(1),self.out.setFocus()))
         def card(title,layout,wrap=True):
             c=QFrame();c.setObjectName("Card");v=QVBoxLayout(c);v.setContentsMargins(14,12,14,14);v.setSpacing(10)
             h=QLabel(title.upper() if lang()!="ar" else title);h.setObjectName("CardTitle");v.addWidget(h)
@@ -531,10 +532,14 @@ class Studio(QMainWindow):
         self.hd_name.setToolTip(T("Leave empty to use the disc title."));self.hd_name.textChanged.connect(lambda v:self.setp("hd_folder",v))
         self.hd_cover_label=label(T("USB HD cover"))
         self.hd_cover_preview=QLabel();self.hd_cover_preview.setFixedSize(78,112);self.hd_cover_preview.setAlignment(Qt.AlignmentFlag.AlignCenter);self.hd_cover_preview.setStyleSheet("background:#171e2b;border:1px solid #334155;border-radius:6px")
-        self.hd_cover_text=QLabel();self.hd_cover_text.setWordWrap(True)
+        self.hd_cover_text=QLineEdit();self.hd_cover_text.setReadOnly(True);self.hd_cover_text.setMinimumWidth(0);self.hd_cover_text.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed);self.hd_cover_text.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.hd_cover_pick=QPushButton(T("Choose cover image"));self.hd_cover_pick.clicked.connect(self.choose_hd_cover)
         self.hd_cover_reset=QPushButton(T("Use automatic cover"));self.hd_cover_reset.clicked.connect(self.reset_hd_cover)
-        self.hd_cover_panel=QWidget();ch=QHBoxLayout(self.hd_cover_panel);ch.setContentsMargins(0,0,0,0);ch.addWidget(self.hd_cover_preview);cv=QVBoxLayout();cv.addWidget(self.hd_cover_text);cv.addWidget(self.hd_cover_pick);cv.addWidget(self.hd_cover_reset);ch.addLayout(cv,1);build.addRow(self.hd_cover_label,self.hd_cover_panel)
+        self.hd_cover_panel=QWidget();ch=QVBoxLayout(self.hd_cover_panel);ch.setContentsMargins(0,0,0,0);ch.setSpacing(6)
+        ch.addWidget(self.hd_cover_preview,0,Qt.AlignmentFlag.AlignHCenter)
+        ch.addWidget(self.hd_cover_text)
+        ch.addWidget(self.hd_cover_pick);ch.addWidget(self.hd_cover_reset)
+        build.addRow(self.hd_cover_label,self.hd_cover_panel)
         self.target.currentIndexChanged.connect(self.target_changed);self.target.setCurrentIndex(max(0,self.target.findData(prefs().value("target","hd",type=str))))
         self.tools=QLineEdit();self.tools.setPlaceholderText(T("Auto-detect"));self.tools.addAction(icon("tool","#6f7b90"),QLineEdit.ActionPosition.LeadingPosition)
         b=QPushButton(icon("folder"),"");b.setObjectName("IconBtn");b.setToolTip(T("Browse"));c=QPushButton(T("Check"));h=QHBoxLayout();h.setSpacing(6);h.addWidget(self.tools,1);h.addWidget(b);h.addWidget(c);build.addRow(label(T("Tools folder")),h);b.clicked.connect(lambda:self.choose_folder(self.tools));c.clicked.connect(self.check_tools)
@@ -546,7 +551,7 @@ class Studio(QMainWindow):
         h=QHBoxLayout();h.setSpacing(10)
         v1=QVBoxLayout();v1.setSpacing(6);v1.addWidget(label(T("Audio language")));v1.addWidget(self.audio_lang)
         v2=QVBoxLayout();v2.setSpacing(6);v2.addWidget(label(T("Subtitle language")));v2.addWidget(self.sub_lang)
-        h.addLayout(v1,1);h.addLayout(v2,1);build.addRow(self.sub_burn);build.addRow(h)
+        self.dvd_audio_panel=QWidget();audio_layout=QVBoxLayout(self.dvd_audio_panel);audio_layout.setContentsMargins(0,0,0,0);audio_layout.setSpacing(8);audio_layout.addLayout(v1);audio_layout.addLayout(v2);build.addRow(self.sub_burn);build.addRow(self.dvd_audio_panel)
         self.audio_lang.currentIndexChanged.connect(lambda _:self.setp("audioLang",self.audio_lang.currentData()))
         self.sub_lang.currentIndexChanged.connect(lambda _:self.setp("subLang",self.sub_lang.currentData()))
         self.sub_burn.toggled.connect(lambda v:(self.setp("subMode","burn" if v else "off"),self.sub_lang.setEnabled(v)))
@@ -699,7 +704,7 @@ class Studio(QMainWindow):
         self.hd_cover_preview.clear()
         if path:
             image=QPixmap(path)
-            self.hd_cover_text.setText(Path(path).name)
+            self.hd_cover_text.setText(Path(path).name);self.hd_cover_text.setCursorPosition(0)
             self.hd_cover_text.setToolTip(path)
             if not image.isNull():self.hd_cover_preview.setPixmap(image.scaled(74,108,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
             else:self.hd_cover_preview.setText("!")
@@ -1039,9 +1044,11 @@ class Studio(QMainWindow):
             self.replace.setVisible(mode in ("usb","both","hd"));self.replace.setText(T("Back up existing USB HD menu") if mode=="hd" else T("Back up existing VIDEO_TS"))
         if hasattr(self,"hd_hint"):self.hd_hint.setVisible(mode=="hd")
         if hasattr(self,"sub_burn"):
-            self.sub_burn.setEnabled(mode!="hd");self.audio_lang.setEnabled(mode!="hd");self.sub_lang.setEnabled(mode!="hd" and self.sub_burn.isChecked())
+            self.sub_burn.setVisible(mode!="hd");self.dvd_audio_panel.setVisible(mode!="hd");self.sub_burn.setEnabled(mode!="hd");self.audio_lang.setEnabled(mode!="hd");self.sub_lang.setEnabled(mode!="hd" and self.sub_burn.isChecked())
         for w in self.iso_row+[self.iso_label]:w.setVisible(mode in ("iso","both"))
-        if hasattr(self,"build"):self.build.setText(T({"usb":"CREATE DVD MENU ON USB","iso":"CREATE DVD ISO","both":"CREATE ON USB + ISO","hd":"CREATE USB HD"}[mode]))
+        caption=T({"usb":"CREATE DVD MENU ON USB","iso":"CREATE DVD ISO","both":"CREATE ON USB + ISO","hd":"CREATE USB HD"}[mode])
+        if hasattr(self,"build"):self.build.setText(caption)
+        if hasattr(self,"export_cta"):self.export_cta.setText(caption)
     def choose_iso(self):
         name=re.sub(r'[\\/:*?"<>|]+',"_",self.p.get("title") or "DVD").strip() or "DVD"
         p,_=QFileDialog.getSaveFileName(self,T("ISO file"),str(Path(self.iso.text()).parent/ (name+".iso")) if self.iso.text() else name+".iso","DVD ISO (*.iso)")
@@ -1062,7 +1069,13 @@ if __name__=="__main__":
             w.p["episode_names"]["a.mp4"]="Test title";assert META.natural_key("ep2.mp4")<META.natural_key("ep10.mp4")
             assert w.render(0).width()==960
             w.target.setCurrentIndex(w.target.findData("hd"));assert w.build.text()==T("CREATE USB HD")
-            assert w.findChildren(QTabWidget)
+            w.export_tabs.setCurrentIndex(1)
+            w.p["hd_cover"]="a"*150+".jpg";w.refresh_hd_cover();a.processEvents()
+            assert w.hd_cover_panel.minimumSizeHint().width()<=280, w.hd_cover_panel.minimumSizeHint().width()
+            assert w.hd_cover_text.sizePolicy().horizontalPolicy()==QSizePolicy.Policy.Ignored
+            assert w.sub_burn.isHidden() and w.dvd_audio_panel.isHidden()
+            w.reset_hd_cover();w.target.setCurrentIndex(w.target.findData("usb"));assert not w.sub_burn.isHidden()
+            w.target.setCurrentIndex(w.target.findData("hd"));assert w.findChildren(QTabWidget)
             w.toggle_preview();assert w.preview and w.preview_btn.isChecked();w.toggle_preview()
             # edits survive episode changes; inspector cannot push a button off-canvas; overlaps are detected
             w.set_episodes(["a.mp4"]);w.bs()[0]["label"]="EDIT";w.set_episodes(["a.mp4","b.mp4"]);assert w.bs()[0]["label"]=="EDIT"
