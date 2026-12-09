@@ -37,7 +37,7 @@ def button(label,x,y,w,h,action,icon=""):
 def fresh():
     return dict(title="DRAGON BALL Z",template=0,bg="#1b1227",accent="#ff903a",text="#fff4dc",style="comic",
         font="Segoe UI",fontSize=28,shadow=True,highlight="#ffd62d",pressed="#ff641e",background="",motion="",music="",intro="",
-        duration=30,format="ntsc",episodes=[],custom=[],layouts={},thumbs={},episode_names={},shape="rect",effect="none",button_sound=False,hd_folder="",tmdb_poster="",tmdb_poster_title="",audioLang="ara",subMode="burn",subLang="ara")
+        duration=30,format="ntsc",episodes=[],custom=[],layouts={},thumbs={},episode_names={},shape="rect",effect="none",button_sound=False,hd_folder="",hd_cover="",tmdb_poster="",tmdb_poster_title="",audioLang="ara",subMode="burn",subLang="ara")
 def epages(p):return max(1,math.ceil(len(p["episodes"])/8))
 def pages(p):return 1+epages(p)+len(p["custom"])
 def ep_label(p,k):
@@ -236,16 +236,18 @@ class Worker(QThread):
                 from engine import CANCEL
                 project=self.args[0]
                 project["export_cover"]=str(self.cover or "")
-                try:
-                    token=CREDS.effective()
-                    poster=project.get("tmdb_poster","") if project.get("tmdb_poster_title")==project.get("title") else ""
-                    if token and not poster and not CANCEL.is_set():
-                        self.log.emit("TMDB: searching cover")
-                        poster=META.find_poster(token,project.get("title",""),self.locale,len(project["episodes"])>1)
-                    if poster and not CANCEL.is_set():
-                        project["export_cover"]=str(META.still(poster,self.tmp.name))
-                        self.log.emit("TMDB: cover downloaded")
-                except Exception:self.log.emit("TMDB cover unavailable; using menu image")
+                if not project.get("hd_cover"):
+                    try:
+                        token=CREDS.effective()
+                        poster=project.get("tmdb_poster","") if project.get("tmdb_poster_title")==project.get("title") else ""
+                        if token and not poster and not CANCEL.is_set():
+                            self.log.emit("TMDB: searching cover")
+                            poster=META.find_poster(token,project.get("title",""),self.locale,len(project["episodes"])>1)
+                        if poster and not CANCEL.is_set():
+                            project["export_cover"]=str(META.still(poster,self.tmp.name))
+                            self.log.emit("TMDB: cover downloaded")
+                    except Exception:self.log.emit("TMDB cover unavailable; using menu image")
+                else:self.log.emit("Using custom cover")
                 self.destination=HD.export_hd(project,self.args[1],self.args[2],self.args[4],log=self.log.emit,progress=self.step.emit,cancel=CANCEL.is_set)
             else:export(*self.args,log=self.log.emit,progress=self.step.emit,iso=self.iso)
             self.done.emit("")
@@ -527,6 +529,12 @@ class Studio(QMainWindow):
         self.iso_label=label(T("ISO file"));build.addRow(self.iso_label,h);b.clicked.connect(self.choose_iso);self.iso_row=[self.iso,b]
         self.hd_name=QLineEdit();self.hd_name_label=label(T("USB HD folder name"));build.addRow(self.hd_name_label,self.hd_name)
         self.hd_name.setToolTip(T("Leave empty to use the disc title."));self.hd_name.textChanged.connect(lambda v:self.setp("hd_folder",v))
+        self.hd_cover_label=label(T("USB HD cover"))
+        self.hd_cover_preview=QLabel();self.hd_cover_preview.setFixedSize(78,112);self.hd_cover_preview.setAlignment(Qt.AlignmentFlag.AlignCenter);self.hd_cover_preview.setStyleSheet("background:#171e2b;border:1px solid #334155;border-radius:6px")
+        self.hd_cover_text=QLabel();self.hd_cover_text.setWordWrap(True)
+        self.hd_cover_pick=QPushButton(T("Choose cover image"));self.hd_cover_pick.clicked.connect(self.choose_hd_cover)
+        self.hd_cover_reset=QPushButton(T("Use automatic cover"));self.hd_cover_reset.clicked.connect(self.reset_hd_cover)
+        self.hd_cover_panel=QWidget();ch=QHBoxLayout(self.hd_cover_panel);ch.setContentsMargins(0,0,0,0);ch.addWidget(self.hd_cover_preview);cv=QVBoxLayout();cv.addWidget(self.hd_cover_text);cv.addWidget(self.hd_cover_pick);cv.addWidget(self.hd_cover_reset);ch.addLayout(cv,1);build.addRow(self.hd_cover_label,self.hd_cover_panel)
         self.target.currentIndexChanged.connect(self.target_changed);self.target.setCurrentIndex(max(0,self.target.findData(prefs().value("target","hd",type=str))))
         self.tools=QLineEdit();self.tools.setPlaceholderText(T("Auto-detect"));self.tools.addAction(icon("tool","#6f7b90"),QLineEdit.ActionPosition.LeadingPosition)
         b=QPushButton(icon("folder"),"");b.setObjectName("IconBtn");b.setToolTip(T("Browse"));c=QPushButton(T("Check"));h=QHBoxLayout();h.setSpacing(6);h.addWidget(self.tools,1);h.addWidget(b);h.addWidget(c);build.addRow(label(T("Tools folder")),h);b.clicked.connect(lambda:self.choose_folder(self.tools));c.clicked.connect(self.check_tools)
@@ -678,8 +686,28 @@ class Studio(QMainWindow):
             QMessageBox.information(self,T("Menu music"),T("Choose menu music first (Media tab)."));return
         if not QMediaDevices.audioOutputs():QMessageBox.warning(self,T("Menu music"),T("No audio output device found"));return
         self.pick_audio_device();self.audioout.setMuted(False);self.audio_wanted=True;self.audio.play()
+    def choose_hd_cover(self):
+        path,_=QFileDialog.getOpenFileName(self,T("Choose cover image"),"","Images (*.png *.jpg *.jpeg *.webp *.bmp)")
+        if not path:return
+        if QImage(path).isNull():
+            QMessageBox.warning(self,T("Export"),T("Invalid cover image"));return
+        self.p["hd_cover"]=path;self.refresh_hd_cover()
+    def reset_hd_cover(self):
+        self.p["hd_cover"]="";self.refresh_hd_cover()
+    def refresh_hd_cover(self):
+        path=self.p.get("hd_cover","")
+        self.hd_cover_preview.clear()
+        if path:
+            image=QPixmap(path)
+            self.hd_cover_text.setText(Path(path).name)
+            self.hd_cover_text.setToolTip(path)
+            if not image.isNull():self.hd_cover_preview.setPixmap(image.scaled(74,108,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
+            else:self.hd_cover_preview.setText("!")
+        else:
+            self.hd_cover_preview.setText("TMDB");self.hd_cover_text.setText(T("Automatic cover (TMDB)"));self.hd_cover_text.setToolTip("")
+        self.hd_cover_reset.setEnabled(bool(path))
     def sync(self):
-        self.loading=True;self.hd_name.setText(self.p.get("hd_folder",""));self.hd_name.setPlaceholderText(self.p["title"] or "USB_MENU");self.title.setText(self.p["title"]);self.theme.setCurrentIndex(self.p["template"]);self.style.setCurrentIndex(STYLES.index(self.p["style"]))
+        self.loading=True;self.refresh_hd_cover();self.hd_name.setText(self.p.get("hd_folder",""));self.hd_name.setPlaceholderText(self.p["title"] or "USB_MENU");self.title.setText(self.p["title"]);self.theme.setCurrentIndex(self.p["template"]);self.style.setCurrentIndex(STYLES.index(self.p["style"]))
         self.font.setCurrentFont(QFont(self.p["font"]));self.size.setValue(self.p["fontSize"]);self.shadow.setChecked(self.p["shadow"]);self.duration.setValue(self.p["duration"]);self.format.setCurrentText(self.p["format"])
         for k in ("bg","accent","text","highlight","pressed"):self.controls[k].setToolTip(self.p[k].upper());self.controls[k].setStyleSheet("background:"+self.p[k])
         for k in ("background","motion","music","intro"):self.controls[k].setText(self.p[k])
@@ -963,7 +991,13 @@ class Studio(QMainWindow):
             from engine import CANCEL
             CANCEL.clear()
             cover=Path(tmp.name)/"cover.png"
-            self.render(0,False).save(str(cover))
+            custom=self.p.get("hd_cover","")
+            img=QImage(custom) if custom else self.render(0,False)
+            if img.isNull():
+                tmp.cleanup();QMessageBox.warning(self,T("Export"),T("Invalid cover image"));return
+            img=img.scaled(900,1200,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)
+            if not img.save(str(cover),"PNG"):
+                tmp.cleanup();QMessageBox.warning(self,T("Export"),T("Invalid cover image"));return
         else:cover=None
         self.log.clear();self.build.setEnabled(False);self.build.setVisible(False);self.cancel_btn.setVisible(True);self.cancel_btn.setEnabled(True);self.progress.setRange(0,0);self.status_pill.setText(T("Exporting…"));self.worker=Worker(copy.deepcopy(self.p),screens,self.out.text() if mode in ("usb","both","hd") else "",self.tools.text(),self.replace.isChecked(),tmp,self.iso.text().strip() if mode in ("iso","both") else None,hd=(mode=="hd"),cover=cover)
         self.worker.log.connect(self.log.appendPlainText);self.worker.step.connect(self.on_step);self.worker.done.connect(self.finished);self.worker.start()
@@ -1000,7 +1034,7 @@ class Studio(QMainWindow):
         mode=self.target.currentData()
         for w in self.usb_row+[self.usb_label]:w.setVisible(mode in ("usb","both","hd"))
         if hasattr(self,"hd_name"):
-            self.hd_name.setVisible(mode=="hd");self.hd_name_label.setVisible(mode=="hd")
+            self.hd_name.setVisible(mode=="hd");self.hd_name_label.setVisible(mode=="hd");self.hd_cover_label.setVisible(mode=="hd");self.hd_cover_panel.setVisible(mode=="hd")
         if hasattr(self,"replace"):
             self.replace.setVisible(mode in ("usb","both","hd"));self.replace.setText(T("Back up existing USB HD menu") if mode=="hd" else T("Back up existing VIDEO_TS"))
         if hasattr(self,"hd_hint"):self.hd_hint.setVisible(mode=="hd")
