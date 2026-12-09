@@ -138,10 +138,10 @@ def make_overlay(path,rects,h,color,buttons=None):
     for n,(x,y,x1,y1) in enumerate(rects):
         b=(buttons or [{}]*len(rects))[n]
         shape=b.get("shape","rect")
-        if shape=="rect" and float(b.get("radius",0))<4:
+        if not b.get("outline") and shape=="rect" and float(b.get("radius",0))<4:
             d.rectangle((x,y,x1-1,y1-1),outline=1,width=3);continue
         sx,sy=720/960,h/540
-        pts=polygon(shape,b["x"],b["y"],b["w"],b["h"],float(b.get("radius",10)),inset=2)
+        pts=b.get("outline") or polygon(shape,b["x"],b["y"],b["w"],b["h"],float(b.get("radius",10)),inset=2)
         pts=[(min(x1-1,max(x,px*sx)),min(y1-1,max(y,py*sy))) for px,py in pts]  # stay inside the DVD button area
         d.polygon(pts,outline=1,width=3)
     im.save(path,transparency=0,bits=2)

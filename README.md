@@ -29,3 +29,5 @@ Episode renaming: select a single episode and click Rename episode, double-click
 Custom button artwork (Choose button PNG) now preserves the full image and transparency without a dark overlay or clipping to the preset shape. Text is centered; episode thumbnails retain their separate caption strip. The fix applies to editor preview, rendered PNG, DVD and USB HD menu export.
 
 Per-button typography: choose a button, set its independent font size (0 = automatic), horizontal and vertical pixel offsets, or enable Drag text only to move the label with the mouse. Scroll in text mode (or Ctrl+wheel) to change size. Reset restores automatic sizing and centered/default caption position. Text settings persist in projects and apply to all rendered export formats.
+
+Custom PNG button images now stretch to fill the chosen button width and height automatically; the selection follows the dominant transparent silhouette, with an approximate alpha contour, not the old preset rectangle. Built-in shapes export their exact outline points to USB HD and DVD highlights. Re-export existing projects and update the TV APK for the new outline data.

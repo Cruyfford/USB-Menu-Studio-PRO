@@ -89,3 +89,54 @@ def polygon(shape, x, y, w, h, radius=10, inset=0.0):
 
 def style_radius(style, h):
     return h / 2 if style == "pill" else 2 if style in ("comic", "retro") else 10
+
+
+# Trace the largest alpha silhouette on a bounded grid. Cache by file modification.
+from functools import lru_cache
+from pathlib import Path
+
+@lru_cache(maxsize=128)
+def _alpha_outline(path,mtime,size):
+    from PIL import Image
+    with Image.open(path) as im:
+        alpha=im.convert("RGBA").getchannel("A")
+        alpha.thumbnail((256,256),Image.Resampling.LANCZOS)
+        w,h=alpha.size
+        pixels=alpha.load()
+        def solid(x,y):return 0<=x<w and 0<=y<h and pixels[x,y]>=96
+        edges={}
+        def add(a,b):edges.setdefault(a,[]).append(b)
+        for y in range(h):
+            for x in range(w):
+                if not solid(x,y):continue
+                if not solid(x,y-1):add((x,y),(x+1,y))
+                if not solid(x+1,y):add((x+1,y),(x+1,y+1))
+                if not solid(x,y+1):add((x+1,y+1),(x,y+1))
+                if not solid(x-1,y):add((x,y+1),(x,y))
+        best=[];area=0
+        while edges:
+            start=next(iter(edges));cur=start;loop=[]
+            while cur in edges:
+                loop.append(cur)
+                nxt=edges[cur].pop()
+                if not edges[cur]:del edges[cur]
+                cur=nxt
+                if cur==start:break
+            if cur!=start or len(loop)<3:continue
+            a=abs(sum(x*v-u*y for (x,y),(u,v) in zip(loop,loop[1:]+loop[:1])))
+            if a>area:best=loop;area=a
+        if not best:return ()
+        simple=[]
+        for i,b in enumerate(best):
+            a=best[i-1];c=best[(i+1)%len(best)]
+            if (b[0]-a[0])*(c[1]-b[1])!=(b[1]-a[1])*(c[0]-b[0]):simple.append(b)
+        if len(simple)>512:simple=simple[::math.ceil(len(simple)/512)]
+        return tuple((x/w,y/h) for x,y in simple)
+
+def artwork_outline(path,x,y,w,h):
+    try:
+        p=Path(path);s=p.stat()
+        pts=_alpha_outline(str(p.resolve()),s.st_mtime_ns,s.st_size)
+        if len(pts)>=3:return [(x+u*w,y+v*h) for u,v in pts]
+    except (OSError,ValueError,RuntimeError):pass
+    return [(x,y),(x+w,y),(x+w,y+h),(x,y+h)]

@@ -65,7 +65,7 @@ def export_hd(project,screens,out,replace=False,log=print,progress=None,cancel=l
             if action!="all":
                 m=re.fullmatch(r"(menu|episode):([1-9][0-9]*)",action)
                 if not m or int(m[2])>(len(screens) if m[1]=="menu" else len(eps)):raise ValueError("Invalid menu action: "+action)
-            bs.append({k:b[k] for k in ("x","y","w","h","action","label","shape") if k in b})
+            bs.append({k:b[k] for k in ("x","y","w","h","action","label","shape","radius","outline") if k in b})
         pages.append({"image":add(screen["png"],f"menus/{i:03d}.png"),"buttons":bs})
     cover=project.get("export_cover")
     cover_path=""

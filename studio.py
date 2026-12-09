@@ -138,10 +138,16 @@ def is_episode_thumbnail(p,b):
     return False
 
 def draw_artwork(q,im,r):
-    if im.isNull():return
-    scale=min(r.width()/im.width(),r.height()/im.height())
-    w,h=im.width()*scale,im.height()*scale
-    q.drawImage(QRectF(r.center().x()-w/2,r.center().y()-h/2,w,h),im)
+    if not im.isNull():q.drawImage(r,im)
+
+def focus_points(p,b,r):
+    if b.get("image") and not is_episode_thumbnail(p,b):
+        return SH.artwork_outline(b["image"],r.x(),r.y(),r.width(),r.height())
+    return SH.polygon(shape_of(p,b),r.x(),r.y(),r.width(),r.height(),SH.style_radius(b.get("style") or p["style"],r.height()))
+
+def focus_path(p,b,r):
+    pts=focus_points(p,b,r)
+    path=QPainterPath();path.addPolygon(QPolygonF([QPointF(x,y) for x,y in pts]));path.closeSubpath();return path
 
 def button_text_layout(p,b):
     r=rect(b);text=(b.get("icon","")+" "+b["label"]).strip()
@@ -197,7 +203,7 @@ def draw(q,p,i,selected=-1,frame=None,exporting=False,phase=None):
         if not exporting and j in problems(p,i):
             q.setBrush(Qt.BrushStyle.NoBrush);q.setPen(QPen(QColor("#ff4d5e"),3,Qt.PenStyle.DashLine));q.drawRect(r.adjusted(-3,-3,3,3))
         if j==selected and not exporting:
-            q.setBrush(Qt.BrushStyle.NoBrush);q.setPen(QPen(color(p["highlight"]),4));q.drawPath(shape_path(p,b,r,0))
+            q.setBrush(Qt.BrushStyle.NoBrush);q.setPen(QPen(color(p["highlight"]),4));q.drawPath(focus_path(p,b,r))
             if phase is not None:draw_effect(q,p,b,r,phase)
 
 def draw_effect(q,p,b,r,phase):
@@ -209,18 +215,18 @@ def draw_effect(q,p,b,r,phase):
         if effect=="fire":a=QColor("#ff641e")
         if effect=="ice":a=QColor("#65dbff")
         for width in (16,10,5):
-            c=QColor(a);c.setAlpha(int((30+60*pulse)*5/width));q.setPen(QPen(c,width));q.drawPath(shape_path(p,b,r))
-        a.setAlpha(int(110+145*pulse));q.setPen(QPen(a,2+4*pulse));q.drawPath(shape_path(p,b,r))
+            c=QColor(a);c.setAlpha(int((30+60*pulse)*5/width));q.setPen(QPen(c,width));q.drawPath(focus_path(p,b,r))
+        a.setAlpha(int(110+145*pulse));q.setPen(QPen(a,2+4*pulse));q.drawPath(focus_path(p,b,r))
         if effect=="fire":
             for k in range(12):
                 x=r.x()+r.width()*(k+.5)/12;y=r.bottom()-((phase*30+k*17)%36)
                 c=QColor("#ffb347");c.setAlpha(int(60+130*pulse));q.setPen(QPen(c,2));q.drawLine(QPointF(x,y),QPointF(x+3,y-8))
     elif effect=="zoom":
-        scale=1+0.035*pulse;q.translate(r.center());q.scale(scale,scale);q.translate(-r.center());q.setPen(QPen(a,4));q.drawPath(shape_path(p,b,r))
+        scale=1+0.035*pulse;q.translate(r.center());q.scale(scale,scale);q.translate(-r.center());q.setPen(QPen(a,4));q.drawPath(focus_path(p,b,r))
     elif effect=="lightning":
         q.setPen(QPen(QColor("#bdeaff"),3));pts=[QPointF(r.left()+r.width()*k/10,r.top()+5*math.sin(k*5+phase*20)) for k in range(11)];q.drawPolyline(QPolygonF(pts))
     elif effect=="scan":
-        q.setClipPath(shape_path(p,b,r));x=r.left()+r.width()*(phase%1);q.setPen(QPen(a,5));q.drawLine(QPointF(x,r.top()),QPointF(x,r.bottom()))
+        q.setClipPath(focus_path(p,b,r));x=r.left()+r.width()*(phase%1);q.setPen(QPen(a,5));q.drawLine(QPointF(x,r.top()),QPointF(x,r.bottom()))
     q.restore()
 class Canvas(QWidget):
     def __init__(self,owner):
@@ -1094,7 +1100,9 @@ class Studio(QMainWindow):
             p=str(Path(tmp.name)/f"menu{i}.png")
             if not self.render(i,True).save(p):tmp.cleanup();QMessageBox.warning(self,T("Export"),"Could not render menu");return
             bs=copy.deepcopy(buttons(self.p,i))
-            for b in bs:b["shape"]=shape_of(self.p,b);b["radius"]=SH.style_radius(b.get("style") or self.p["style"],b["h"])
+            for b in bs:
+                b["outline"]=[[round(x,2),round(y,2)] for x,y in focus_points(self.p,b,rect(b))]
+                b["shape"]=shape_of(self.p,b);b["radius"]=SH.style_radius(b.get("style") or self.p["style"],b["h"])
             screens.append(dict(png=p,buttons=bs))
         if mode=="hd":
             from engine import CANCEL
@@ -1189,6 +1197,14 @@ if __name__=="__main__":
                 test["episodes"]=["episode.mkv"];test["thumbs"]={"episode.mkv":png};b["action"]="episode:1"
                 assert is_episode_thumbnail(test,b)
                 b["image_mode"]="artwork";assert not is_episode_thumbnail(test,b)
+                art.fill(Qt.GlobalColor.transparent);ap=QPainter(art);ap.setPen(Qt.PenStyle.NoPen);ap.setBrush(QColor("#f88020"));ap.drawEllipse(QRectF(0,0,380,66));ap.end();assert art.save(png)
+                b["w"]=200;b["h"]=100
+                outline=focus_points(test,b,rect(b))
+                assert len(outline)>4 and (72,390) not in outline
+                assert max(x for x,y in outline)-min(x for x,y in outline)>190
+                assert max(y for x,y in outline)-min(y for x,y in outline)>90
+                scaled=QImage(200,100,QImage.Format.Format_ARGB32);scaled.fill(Qt.GlobalColor.transparent);ap=QPainter(scaled);draw_artwork(ap,art,QRectF(0,0,200,100));ap.end()
+                assert scaled.pixelColor(100,5).alpha()>96 and scaled.pixelColor(100,95).alpha()>96
             w.target.setCurrentIndex(w.target.findData("hd"));assert w.build.text()==T("CREATE USB HD")
             w.export_tabs.setCurrentIndex(1)
             w.p["hd_cover"]="a"*150+".jpg";w.refresh_hd_cover();a.processEvents()
