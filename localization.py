@@ -252,6 +252,8 @@ AR = {
   "Use automatic cover": "غلاف تلقائي (TMDB)",
   "Automatic cover (TMDB)": "غلاف تلقائي من TMDB",
   "Invalid cover image": "تعذر قراءة أو حفظ صورة الغلاف. اختر صورة صالحة.",
+  "Rename episode": "إعادة تسمية الحلقة",
+  "Episode display name (empty restores filename)": "اسم الحلقة المعروض (اتركه فارغاً لاستعادة الاسم الأصلي)",
   "USB HD folder name": "اسم مجلد USB HD",
   "Leave empty to use the disc title.": "اتركه فارغاً لاستخدام عنوان القرص تلقائياً.",
   "Back up existing USB HD menu": "نسخ احتياطي للقائمة الموجودة بالاسم نفسه",

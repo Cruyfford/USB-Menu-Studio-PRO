@@ -23,3 +23,5 @@ Choose USB HD in Output to copy original videos, companion subtitles, menu PNGs 
 USB HD folder names default to the disc title; enter a custom name in Export → USB HD folder name. Multiple menus may coexist. A selected TMDB series poster or exact title lookup is copied into the export as cover.jpg/png/webp (fallback: rendered menu). The manifest references it; the updated TV browser displays it offline. Existing USB_MENU folders remain supported. Unrelated directories cannot be replaced; existing menus can be backed up explicitly.
 
 In USB HD Export, choose a custom cover image (PNG/JPG/WebP/BMP) or reset to automatic TMDB artwork. The manual image is scaled proportionally, stored as cover.png, and takes priority over TMDB.
+
+Episode renaming: select a single episode and click Rename episode, double-click its list entry, or press F2 while the list has focus. The display name is stored in the project, updates linked menu buttons and USB HD manifest names, and leaves source media unchanged. Clear the name to restore the automatic filename-derived label.

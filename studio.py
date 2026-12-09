@@ -474,6 +474,11 @@ class Studio(QMainWindow):
         for ic,tip,fn,obj in [("up","Move up",lambda:self.move_episode(-1),"IconBtn"),("down","Move down",lambda:self.move_episode(1),"IconBtn"),("trash","Remove selected",self.remove_episode,"Danger")]:
             b=QPushButton(icon(ic),"");b.setObjectName(obj);b.setToolTip(T(tip));b.clicked.connect(fn);h.addWidget(b)
         ep.addRow(h)
+        self.rename_ep_btn=QPushButton(T("Rename episode"));self.rename_ep_btn.clicked.connect(lambda:self.rename_episode());ep.addRow(self.rename_ep_btn)
+        self.list.itemDoubleClicked.connect(lambda it:self.rename_episode(self.list.row(it)))
+        rename_action=QAction(self.list);rename_action.setShortcut("F2");rename_action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut);rename_action.triggered.connect(lambda:self.rename_episode());self.list.addAction(rename_action)
+        self.list.itemSelectionChanged.connect(self.update_rename_episode)
+        self.rename_ep_btn.setEnabled(False)
         th=QPushButton(icon("image"),T("Generate thumbnails"));th.clicked.connect(self.thumbnails);ep.addRow(th)
         meta=QPushButton(T("Fetch episode names & images (TMDB)"));meta.clicked.connect(self.fetch_metadata);ep.addRow(meta)
         sorter=QPushButton(T("Sort by filename"));sorter.clicked.connect(lambda:self.set_episodes(sorted(self.p["episodes"],key=META.natural_key)));ep.addRow(sorter)
@@ -761,6 +766,29 @@ class Studio(QMainWindow):
             return self.p["episodes"].index(path)+1 if path in self.p["episodes"] else None
         remap_layouts(self.p,page_map,ep_map,old_n=old_n)
         self.page=0 if self.page<=old_n else page_map(self.page);self.selected=0;self.sync()
+    def update_rename_episode(self):
+        self.rename_ep_btn.setEnabled(len(self.list.selectedItems())==1)
+    def rename_episode(self,row=None):
+        if row is None:
+            selected=self.list.selectedIndexes()
+            if len(selected)!=1:return
+            row=selected[0].row()
+        if not 0<=row<len(self.p["episodes"]):return
+        path=self.p["episodes"][row]
+        old=self.p.get("episode_names",{}).get(path) or Path(path).stem
+        name,ok=QInputDialog.getText(self,T("Rename episode"),T("Episode display name (empty restores filename)"),text=old)
+        if ok:self.set_episode_name(row,name)
+    def set_episode_name(self,row,name):
+        if not 0<=row<len(self.p["episodes"]):return
+        path=self.p["episodes"][row];name=" ".join(str(name).split())
+        names=self.p.setdefault("episode_names",{})
+        if name:names[path]=name
+        else:names.pop(path,None)
+        action=f"episode:{row+1}"
+        for i in range(pages(self.p)):
+            for b in buttons(self.p,i):
+                if b.get("action")==action:b["label"]=ep_label(self.p,row+1)
+        self.sync();self.list.setCurrentRow(row)
     def reset_episodes(self):self.set_episodes(self.p["episodes"])
     def remove_episode(self):
         rows=sorted({i.row() for i in self.list.selectedIndexes()} or ({self.list.currentRow()}-{-1}))
@@ -1079,6 +1107,12 @@ if __name__=="__main__":
             w.toggle_preview();assert w.preview and w.preview_btn.isChecked();w.toggle_preview()
             # edits survive episode changes; inspector cannot push a button off-canvas; overlaps are detected
             w.set_episodes(["a.mp4"]);w.bs()[0]["label"]="EDIT";w.set_episodes(["a.mp4","b.mp4"]);assert w.bs()[0]["label"]=="EDIT"
+            before=copy.deepcopy(buttons(w.p,1)[0])
+            w.set_episode_name(0,"الحلقة الأولى")
+            assert w.p["episodes"][0]=="a.mp4" and w.p["episode_names"]["a.mp4"]=="الحلقة الأولى"
+            assert buttons(w.p,1)[0]["label"]=="01  الحلقة الأولى"
+            assert all(buttons(w.p,1)[0][k]==before[k] for k in ("x","y","w","h","action","image"))
+            w.set_episode_name(0,"");assert "a.mp4" not in w.p["episode_names"]
             w.selected=0;w.edit("x",950);b=w.current();assert b["x"]+b["w"]<=960
             w.bs()[1].update(x=b["x"],y=b["y"]);assert problems(w.p,0)
             w.p["custom"]=list("ABCD");w.p["layouts"]={};assert len([x for x in buttons(w.p,0) if x["action"].startswith("menu:")])==5
