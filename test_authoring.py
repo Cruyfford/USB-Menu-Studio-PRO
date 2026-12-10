@@ -24,6 +24,11 @@ def screens_for(png):
             dict(png=str(png),buttons=[dict(x=72,y=390,w=380,h=66,action="episode:1"),dict(x=500,y=390,w=380,h=66,action="menu:1")])]
 
 def main():
+    # Bitrate is chosen so the disc fits: 10 x 24-min episodes must fit DVD-5, few episodes stay capped.
+    k=engine.video_bitrate("dvd5",10*24*60,240)
+    assert engine.MIN_K<=k<engine.MAX_K and engine.size_estimate(10*24*60,240,k)<=engine.DISC_BYTES["dvd5"],k
+    assert engine.video_bitrate("dvd5",60,10)==engine.MAX_K and engine.video_bitrate("high",99999,0)==engine.HIGH_K
+    print("Bitrate fit passed:",k,"kbit/s")
     with tempfile.TemporaryDirectory() as td:
         d=Path(td); ff=tool("ffmpeg")
         ep=d/"episode.mp4"; motion=d/"background.mp4"; music=d/"music.wav"

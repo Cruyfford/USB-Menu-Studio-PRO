@@ -456,6 +456,12 @@ class Studio(QMainWindow):
         self.target=QComboBox()
         for name,key in [(T("USB flash drive (VIDEO_TS folder)"),"usb"),(T("DVD ISO image (to burn on a disc)"),"iso"),(T("Both: USB + ISO"),"both")]:self.target.addItem(name,key)
         build.addRow(label(T("Output")),self.target)
+        self.quality=QComboBox()
+        for name,key in [(T("Fit a DVD-5 disc (4.7 GB) - smallest"),"dvd5"),(T("Fit a DVD-9 disc (8.5 GB)"),"dvd9"),(T("High quality (larger file)"),"high")]:self.quality.addItem(name,key)
+        self.quality.setCurrentIndex(max(0,self.quality.findData(prefs().value("quality","dvd5",type=str))))
+        self.quality.setToolTip(T("Lowers the video bitrate automatically so the whole DVD fits the disc size."))
+        self.quality.currentIndexChanged.connect(lambda _:(self.setp("quality",self.quality.currentData()),prefs().setValue("quality",self.quality.currentData())))
+        build.addRow(label(T("Size / quality")),self.quality)
         self.out=QLineEdit();self.out.setPlaceholderText("E:\\");self.out.addAction(icon("usb","#6f7b90"),QLineEdit.ActionPosition.LeadingPosition)
         b=QPushButton(icon("folder"),"");b.setObjectName("IconBtn");b.setToolTip(T("Browse"));h=QHBoxLayout();h.setSpacing(6);h.addWidget(self.out,1);h.addWidget(b);self.usb_label=label(T("USB folder"));build.addRow(self.usb_label,h);b.clicked.connect(lambda:self.choose_folder(self.out));self.usb_row=[self.out,b]
         self.iso=QLineEdit();self.iso.setPlaceholderText("D:\\MyDVD.iso");self.iso.addAction(icon("save","#6f7b90"),QLineEdit.ActionPosition.LeadingPosition)
@@ -814,6 +820,7 @@ class Studio(QMainWindow):
             p=str(Path(tmp.name)/f"menu{i}.png");self.render(i,True).save(p);bs=copy.deepcopy(buttons(self.p,i))
             for b in bs:b["shape"]=shape_of(self.p,b);b["radius"]=SH.style_radius(b.get("style") or self.p["style"],b["h"])
             screens.append(dict(png=p,buttons=bs))
+        self.p["quality"]=self.quality.currentData()
         self.log.clear();self.build.setEnabled(False);self.build.setVisible(False);self.cancel_btn.setVisible(True);self.cancel_btn.setEnabled(True);self.progress.setRange(0,0);self.status_pill.setText(T("Exporting…"));self.worker=Worker(copy.deepcopy(self.p),screens,self.out.text() if mode in ("usb","both") else "",self.tools.text(),self.replace.isChecked(),tmp,self.iso.text().strip() if mode in ("iso","both") else None)
         self.worker.log.connect(self.log.appendPlainText);self.worker.step.connect(self.on_step);self.worker.done.connect(self.finished);self.worker.start()
     def on_step(self,a,b):

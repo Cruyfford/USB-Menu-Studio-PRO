@@ -180,6 +180,25 @@ def free_bytes(path):
     except OSError:return None
 def gb(n):return f"{n/1024**3:.1f} GB"
 
+# Output size. DVD MPEG-2 is far less efficient than H.264/H.265, so a fixed
+# ~6 Mbit/s turns a 200 MB episode into ~1.1 GB. Instead, pick the video
+# bitrate so everything fits the chosen disc.
+DISC_BYTES={"dvd5":4_380_000_000,"dvd9":7_950_000_000}  # usable space, margin for IFO/BUP/UDF
+AUDIO_K=192          # AC-3 stereo, kbit/s
+MENU_K=2500          # menus are near-still pictures; 2.5 Mbit/s is plenty
+MUX=1.04             # MPEG-PS / DVD packing overhead
+MIN_K,MAX_K,HIGH_K=1500,5000,6000  # 5 Mbit/s already looks clean at 720x480/576
+MAX_FULL_TRACK=120   # "full track" menus loop at most this many seconds
+def video_bitrate(quality,content_seconds,menu_seconds):
+    """Video kbit/s for episodes/intro so the whole disc fits `quality` ("dvd5", "dvd9" or "high")."""
+    if quality=="high":return HIGH_K
+    cap=DISC_BYTES.get(quality,DISC_BYTES["dvd5"])
+    menu_bytes=menu_seconds*(MENU_K+AUDIO_K)*1000/8*MUX
+    k=int((cap-menu_bytes)*8/1000/MUX/max(1,content_seconds))-AUDIO_K
+    return max(MIN_K,min(MAX_K,k))
+def size_estimate(content_seconds,menu_seconds,k):
+    return int((content_seconds*(k+AUDIO_K)+menu_seconds*(MENU_K+AUDIO_K))*1000/8*MUX)
+
 def export(project, screens, out, custom="", replace=False, log=print, progress=None, iso=None):
     """Author the DVD. `out` = USB folder for VIDEO_TS (or "" for none); `iso` = path of a DVD ISO image to write (or None)."""
     CANCEL.clear()
@@ -225,7 +244,7 @@ def export(project, screens, out, custom="", replace=False, log=print, progress=
     else:
         audio_length=0
     if music and project.get("fullTrack",True) and audio_length>0:
-        duration=max(5,min(600,math.ceil(audio_length)))
+        duration=max(5,min(MAX_FULL_TRACK,math.ceil(audio_length)))
     log(f"Menu cycle: {duration} seconds; audio: {Path(music).name if music else 'silent'}")
     def el(parent,tag,**attrs): return ET.SubElement(parent,tag,{k:str(v) for k,v in attrs.items()})
     def command(parent,tag,txt,**attrs): el(parent,tag,**attrs).text=txt
@@ -251,12 +270,19 @@ def export(project, screens, out, custom="", replace=False, log=print, progress=
         if s:log(f"  subtitles: track {s['n']+1} {s['lang'] or ''} ({s['codec']}) burned in")
         if a:log(f"  audio: track {a['n']+1} {a['lang'] or ''}")
         args+=vmap+(["-map",f"0:a:{a['n']}"] if a else [])+(["-vf",vf] if vf else [])
-        run(args+["-target",target,"-aspect","16:9","-c:a","ac3","-ac","2","-b:a","192k",dst],wd)
-    # Disk space: DVD MPEG-2 at about 6.2 Mbit/s. Temp holds encoded streams + authored DVD.
-    total_seconds=duration*len(screens)
-    for ep in eps:total_seconds+=probe(ff,ep)[0] or 1800
-    if project.get("intro"):total_seconds+=probe(ff,project["intro"])[0] or 60
-    estimate=int(total_seconds*6.4e6/8)
+        run(args+["-target",target,"-aspect","16:9"]+rate+["-c:a","ac3","-ac","2","-b:a",f"{AUDIO_K}k",dst],wd)
+    # Size: choose the episode bitrate so the disc fits. Temp holds encoded streams + authored DVD.
+    menu_seconds=duration*len(screens)
+    content_seconds=sum(probe(ff,ep)[0] or 1800 for ep in eps)
+    if project.get("intro"):content_seconds+=probe(ff,project["intro"])[0] or 60
+    quality=project.get("quality","dvd5")
+    if quality not in ("dvd5","dvd9","high"):quality="dvd5"
+    vk=video_bitrate(quality,content_seconds,menu_seconds)
+    rate=["-b:v",f"{vk}k","-maxrate","9000k","-bufsize","1835k"]
+    estimate=size_estimate(content_seconds,menu_seconds,vk)
+    log(f"Video quality: {vk} kbit/s for {content_seconds/60:.0f} min of video ("+{"dvd5":"fit DVD-5","dvd9":"fit DVD-9","high":"high quality"}[quality]+")")
+    if quality!="high" and estimate>DISC_BYTES[quality]:
+        log(f"Warning: too much video for {quality.upper()} even at the lowest quality; choose DVD-9 or remove episodes")
     work=project.get("workdir") or tempfile.gettempdir()
     if not Path(work).is_dir():raise ValueError("Working folder does not exist: "+work)
     fw,fo=free_bytes(work),(free_bytes(out) if out else None)
@@ -302,7 +328,7 @@ def export(project, screens, out, custom="", replace=False, log=print, progress=
                 args+=["-loop","1","-i",p+".png"];ai=1;vf=["-vf",f"scale=720:{h},setsar=1","-map","0:v:0"]
             if music: args+=["-stream_loop","-1","-i",str(Path(music).resolve())]
             else: args+=["-f","lavfi","-i","anullsrc=r=48000:cl=stereo"]
-            args+=vf+["-map",f"{ai}:a:0","-t",str(duration),"-target",target,"-aspect","16:9","-af","aresample=48000:async=1:first_pts=0","-ar","48000","-ac","2","-c:a","ac3","-b:a","192k",p+"-raw.mpg"]
+            args+=vf+["-map",f"{ai}:a:0","-t",str(duration),"-target",target,"-aspect","16:9","-b:v",f"{MENU_K}k","-maxrate","9000k","-bufsize","1835k","-af","aresample=48000:async=1:first_pts=0","-ar","48000","-ac","2","-c:a","ac3","-b:a","192k",p+"-raw.mpg"]
             run(args,wd)
             with open(wd/(p+"-raw.mpg"),"rb") as src,open(wd/(p+".mpg"),"wb") as dst:
                 run([tools["spumux"],"-m","dvd","-v","2",p+".xml"],wd,src,dst)
