@@ -113,6 +113,18 @@ def check_all(custom=""):
         notes.extend(errors)
     return found,notes
 
+def motion_fit(project):
+    """Filter that turns the motion video [0:v] into a 960x540 [bg]; only 'fill' crops."""
+    mode=project.get("bgFit","blur")
+    if mode=="fill":return "[0:v]scale=960:540:force_original_aspect_ratio=increase,crop=960:540,setsar=1[bg];"
+    if mode=="stretch":return "[0:v]scale=960:540,setsar=1[bg];"
+    fit="scale=960:540:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1"
+    if mode=="bars":
+        col="0x"+re.sub(r"[^0-9a-fA-F]","",project.get("bg","#000000"))[:6].ljust(6,"0")
+        return f"[0:v]{fit},pad=960:540:(ow-iw)/2:(oh-ih)/2:color={col}[bg];"
+    return ("[0:v]split[m0][m1];[m0]scale=960:540:force_original_aspect_ratio=increase,crop=960:540,scale=32:18,"
+            "scale=960:540,eq=brightness=-0.12,setsar=1[blur];[m1]"+fit+"[fit];[blur][fit]overlay=(W-w)/2:(H-h)/2[bg];")
+
 def dvd_scale(h):
     # Compatible with older FFmpeg builds shipped with DVDStyler.
     # Fit display aspect ratio into a square-pixel 16:9 canvas and round
@@ -297,7 +309,7 @@ def export(project, screens, out, custom="", replace=False, log=print, progress=
             motion=project.get("motion")
             if motion:
                 args+=["-stream_loop","-1","-i",str(Path(motion).resolve()),"-loop","1","-i",p+".png"]
-                ai=2; vf=["-filter_complex_threads","1","-filter_complex",f"[0:v]scale=960:540:force_original_aspect_ratio=increase,crop=960:540,setsar=1[bg];[1:v]format=rgba[fg];[bg][fg]overlay=0:0:shortest=1,scale=720:{h},setsar=1[v]","-map","[v]"]
+                ai=2; vf=["-filter_complex_threads","1","-filter_complex",f"{motion_fit(project)}[1:v]format=rgba[fg];[bg][fg]overlay=0:0:shortest=1,scale=720:{h},setsar=1[v]","-map","[v]"]
             else:
                 args+=["-loop","1","-i",p+".png"];ai=1;vf=["-vf",f"scale=720:{h},setsar=1","-map","0:v:0"]
             if music: args+=["-stream_loop","-1","-i",str(Path(music).resolve())]

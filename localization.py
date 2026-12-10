@@ -209,7 +209,12 @@ AR = {
   "Burn to DVD…": "حرق على قرص DVD…",
   "Open folder": "فتح المجلد",
   "CREATE DVD ISO": "إنشاء صورة ISO للقرص",
-  "CREATE ON USB + ISO": "إنشاء على الفلاش وصورة القرص"
+  "CREATE ON USB + ISO": "إنشاء على الفلاش وصورة القرص",
+  "Image fit": "ملاءمة الخلفية",
+  "Show whole image (blurred edges)": "الصورة كاملة (حواف مموّهة)",
+  "Show whole image (colour bars)": "الصورة كاملة (أشرطة بلون الخلفية)",
+  "Fill screen (crop edges)": "ملء الشاشة (قص الأطراف)",
+  "Stretch to screen": "مط الصورة على الشاشة"
 }
 
 def prefs():

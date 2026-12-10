@@ -50,7 +50,7 @@ def main():
         png=d/"menu.png";im=Image.new("RGBA",(960,540));draw=ImageDraw.Draw(im);draw.rectangle((70,390,450,456),fill="orange");draw.rectangle((500,390,880,456),fill="orange");im.save(png)
         for standard in ("ntsc","pal"):
             out=d/standard;out.mkdir();logs=[];steps=[]
-            p=dict(episodes=[str(ep),str(mkv),str(mkv2)],format=standard,motion=str(motion),music=str(music),duration=5,fullTrack=False,audioLang="ara",subMode="burn",subLang="ara")
+            p=dict(episodes=[str(ep),str(mkv),str(mkv2)],format=standard,bgFit="blur" if standard=="ntsc" else "bars",bg="#102030",motion=str(motion),music=str(music),duration=5,fullTrack=False,audioLang="ara",subMode="burn",subLang="ara")
             export(p,screens_for(png),out,log=logs.append,progress=lambda a,b:steps.append((a,b)))
             assert (out/"VIDEO_TS"/"VIDEO_TS.IFO").stat().st_size>0
             assert (out/"VIDEO_TS"/"VTS_01_0.VOB").stat().st_size>0

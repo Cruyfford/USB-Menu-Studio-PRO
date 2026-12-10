@@ -29,7 +29,7 @@ def button(label,x,y,w,h,action,icon=""):
 def fresh():
     return dict(title="DRAGON BALL Z",template=0,bg="#1b1227",accent="#ff903a",text="#fff4dc",style="comic",
         font="Segoe UI",fontSize=28,shadow=True,highlight="#ffd62d",pressed="#ff641e",background="",motion="",music="",intro="",
-        duration=30,format="ntsc",episodes=[],custom=[],layouts={},thumbs={},shape="rect",audioLang="ara",subMode="burn",subLang="ara")
+        duration=30,format="ntsc",episodes=[],custom=[],layouts={},thumbs={},shape="rect",bgFit="blur",audioLang="ara",subMode="burn",subLang="ara")
 def epages(p):return max(1,math.ceil(len(p["episodes"])/8))
 def pages(p):return 1+epages(p)+len(p["custom"])
 def ep_label(p,k):
@@ -110,6 +110,19 @@ def shape_icon(name,fg="#8fb0ff"):
     q.setPen(QPen(QColor(fg),1.5));q.setBrush(QColor(fg).darker(170))
     pts=SH.polygon(name,2,2,40,18,5);q.drawPolygon(QPolygonF([QPointF(x,y) for x,y in pts]));q.end();return QIcon(pm)
 def rect(b):return QRectF(b["x"],b["y"],b["w"],b["h"])
+FITS=[("blur","Show whole image (blurred edges)"),("bars","Show whole image (colour bars)"),("fill","Fill screen (crop edges)"),("stretch","Stretch to screen")]
+def draw_background(q,im,r,mode,bg):
+    """Draw a background image/video frame without cropping unless the mode asks for it."""
+    if im.isNull():return
+    q.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    if mode=="fill":draw_cover(q,im,r);return
+    if mode=="stretch":q.drawImage(r,im);return
+    if mode=="blur":
+        small=im.scaled(32,18,Qt.AspectRatioMode.KeepAspectRatioByExpanding,Qt.TransformationMode.SmoothTransformation)
+        draw_cover(q,small,r);q.fillRect(r,QColor(0,0,0,90))   # soft blurred copy fills the gaps
+    else:q.fillRect(r,QColor(bg))
+    w,h=im.width(),im.height();s=min(r.width()/w,r.height()/h)
+    q.drawImage(QRectF(r.x()+(r.width()-w*s)/2,r.y()+(r.height()-h*s)/2,w*s,h*s),im)
 def draw_cover(q,im,r):
     if im.isNull():return
     w,h=im.width(),im.height();scale=max(r.width()/w,r.height()/h)
@@ -120,14 +133,14 @@ def draw(q,p,i,selected=-1,frame=None,exporting=False):
     q.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
     full=QRectF(0,0,960,540)
     if p["motion"]:
-        if frame is not None and not exporting:draw_cover(q,frame,full)
+        if frame is not None and not exporting:draw_background(q,frame,full,p.get("bgFit","blur"),p["bg"])
         elif not exporting:q.fillRect(full,color(p["bg"]))
     else:
         g=QRadialGradient(735,245,780);a=color(p["accent"]);a.setAlpha(135)
         g.setColorAt(0,a);g.setColorAt(1,color(p["bg"]));q.fillRect(full,color(p["bg"]));q.fillRect(full,g)
         a.setAlpha(45);q.setPen(QPen(a,12))
         for x in range(-500,1200,110):q.drawLine(x,540,x+400,0)
-        if p["background"]:draw_cover(q,QImage(p["background"]),full)
+        if p["background"]:draw_background(q,QImage(p["background"]),full,p.get("bgFit","blur"),p["bg"])
     q.setPen(color(p["text"]));q.setFont(QFont(p["font"],36,QFont.Weight.Bold))
     q.drawText(QRectF(65,24,830,72),Qt.AlignmentFlag.AlignVCenter,p["title"] if i==0 else page_name(p,i))
     for j,b in enumerate(buttons(p,i)):
@@ -388,6 +401,9 @@ class Studio(QMainWindow):
             b=QPushButton(icon("folder"),"");b.setObjectName("IconBtn");b.setToolTip(T("Browse"));c=QPushButton(icon("x"),"");c.setObjectName("IconBtn");c.setToolTip(T("Clear"))
             h=QHBoxLayout();h.setSpacing(6);h.addWidget(line,1);h.addWidget(b);h.addWidget(c);f.addRow(label(T(name)),h);self.controls[key]=line
             b.clicked.connect(lambda _,k=key,pat=pattern:self.pick_media(k,pat));c.clicked.connect(lambda _,k=key:self.media(k,""))
+        self.fit=QComboBox()
+        for key,name in FITS:self.fit.addItem(T(name),key)
+        f.insertRow(1,label(T("Image fit")),self.fit);self.fit.currentIndexChanged.connect(lambda _:self.setp("bgFit",self.fit.currentData()))
         self.music_btn=QPushButton(icon("play"),T("Play music"));self.music_btn.clicked.connect(self.music_toggle)
         self.vol=QSlider(Qt.Orientation.Horizontal);self.vol.setRange(0,100);self.vol.setValue(prefs().value("volume",80,type=int));self.vol.setToolTip(T("Preview volume"))
         self.vol.valueChanged.connect(lambda v:(self.audioout.setVolume(v/100),prefs().setValue("volume",v)))
@@ -611,6 +627,7 @@ class Studio(QMainWindow):
         for k in ("bg","accent","text","highlight","pressed"):self.controls[k].setToolTip(self.p[k].upper());self.controls[k].setStyleSheet("background:"+self.p[k])
         for k in ("background","motion","music","intro"):self.controls[k].setText(self.p[k])
         self.shape.setCurrentIndex(max(0,self.shape.findData(self.p.get("shape","rect"))))
+        self.fit.setCurrentIndex(max(0,self.fit.findData(self.p.get("bgFit","blur"))))
         self.audio_lang.setCurrentIndex(max(0,self.audio_lang.findData(self.p.get("audioLang",""))));self.sub_lang.setCurrentIndex(max(0,self.sub_lang.findData(self.p.get("subLang",""))))
         self.sub_burn.setChecked(self.p.get("subMode","burn")=="burn");self.sub_lang.setEnabled(self.sub_burn.isChecked())
         self.list.clear()
