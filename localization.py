@@ -209,7 +209,12 @@ AR = {
   "Burn to DVD…": "حرق على قرص DVD…",
   "Open folder": "فتح المجلد",
   "CREATE DVD ISO": "إنشاء صورة ISO للقرص",
-  "CREATE ON USB + ISO": "إنشاء على الفلاش وصورة القرص"
+  "CREATE ON USB + ISO": "إنشاء على الفلاش وصورة القرص",
+  "Size / quality": "الحجم / الجودة",
+  "Fit a DVD-5 disc (4.7 GB) - smallest": "مناسب لقرص DVD-5 (4.7 جيجا) - الأصغر",
+  "Fit a DVD-9 disc (8.5 GB)": "مناسب لقرص DVD-9 (8.5 جيجا)",
+  "High quality (larger file)": "جودة عالية (حجم أكبر)",
+  "Lowers the video bitrate automatically so the whole DVD fits the disc size.": "يخفض جودة الفيديو تلقائياً ليتسع القرص كاملاً في الحجم المختار."
 }
 
 def prefs():
