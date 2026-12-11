@@ -85,7 +85,7 @@ def main():
         assert (out/"cover.png").is_file()
         # USB HD: episodes copied as they are, menus as pictures, menu.json the player reads.
         import json
-        out=d/"usbhd";out.mkdir();sc=screens_for(png);sc[0]["cover"]=str(png)
+        out=d/"usbhd";out.mkdir();sc=screens_for(png);sc[0]["cover"]=str(png);sc[0]["still"]=str(png)
         dest=engine.export_usbhd(dict(title="Dragon Ball: Super",episodes=[str(ep),str(mkv)],music=str(music),motion=str(motion),highlight="#ffd62d"),sc,out,log=lambda m:None)
         assert dest.name=="Dragon Ball_ Super", dest
         m=json.loads((dest/"menu.json").read_text(encoding="utf-8"))
@@ -94,6 +94,7 @@ def main():
         assert (dest/m["episodes"][1]).stat().st_size==mkv.stat().st_size, "copied byte for byte"
         assert (dest/m["music"]).is_file() and (dest/m["motion"]).is_file() and (dest/"cover.png").is_file()
         assert m["pages"][0]["buttons"][0]["action"]=="all" and (dest/m["pages"][1]["image"]).is_file()
+        assert (dest/m["pages"][0]["still"]).is_file() and "still" not in m["pages"][1]
         try:
             engine.export_usbhd(dict(title="Dragon Ball: Super",episodes=[str(ep)]),sc,out,log=lambda m:None)
             raise AssertionError("existing folder was overwritten")

@@ -834,7 +834,8 @@ class Studio(QMainWindow):
         for i in range(pages(self.p)):
             p=str(Path(tmp.name)/f"menu{i}.png");self.render(i,True).save(p);bs=copy.deepcopy(buttons(self.p,i))
             for b in bs:b["shape"]=shape_of(self.p,b);b["radius"]=SH.style_radius(b.get("style") or self.p["style"],b["h"])
-            screens.append(dict(png=p,buttons=bs))
+            still=str(Path(tmp.name)/f"menu{i}-full.png");self.render(i,False).save(still)
+            screens.append(dict(png=p,still=still,buttons=bs))
         # The main menu as one finished picture: cover.png next to VIDEO_TS / the USB HD folder.
         cover=str(Path(tmp.name)/"cover.png");self.render(0,False).save(cover);screens[0]["cover"]=cover
         self.log.clear();self.build.setEnabled(False);self.build.setVisible(False);self.cancel_btn.setVisible(True);self.cancel_btn.setEnabled(True);self.progress.setRange(0,0);self.status_pill.setText(T("Exporting…"));self.worker=Worker(copy.deepcopy(self.p),screens,self.out.text() if mode in ("usb","both","usbhd") else "",self.tools.text(),self.replace.isChecked(),tmp,self.iso.text().strip() if mode in ("iso","both") else None,mode)

@@ -437,9 +437,13 @@ def export_usbhd(project, screens, out, replace=False, log=print, progress=None)
         pages=[]
         for i,sc in enumerate(screens):
             shutil.copyfile(sc["png"],stage/"menus"/f"page{i}.png")
+            page=dict(image=f"menus/page{i}.png")
+            # The whole page as one picture (background included), for players that can't play the motion video.
+            if sc.get("still") and Path(sc["still"]).is_file():
+                shutil.copyfile(sc["still"],stage/"menus"/f"page{i}-full.png");page["still"]=f"menus/page{i}-full.png"
             bs=[dict(x=b["x"],y=b["y"],w=b["w"],h=b["h"],action=b["action"],label=b.get("label",""),
                      shape=b.get("shape","rect"),radius=b.get("radius",0)) for b in sc["buttons"]]
-            pages.append(dict(image=f"menus/page{i}.png",buttons=bs))
+            page["buttons"]=bs;pages.append(page)
         cover=screens[0].get("cover") or screens[0]["png"]
         shutil.copyfile(cover,stage/"cover.png")
         menu=dict(format=USBHD_FORMAT,version=1,title=project.get("title",""),width=960,height=540,
