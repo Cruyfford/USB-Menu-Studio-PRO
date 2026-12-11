@@ -79,4 +79,27 @@ def main():
             pass
         assert not (out/"VIDEO_TS").exists()
         print("Cancel passed")
+        # cover.png next to VIDEO_TS when the studio passes one.
+        out=d/"cov";out.mkdir();sc=screens_for(png);sc[0]["cover"]=str(png)
+        export(dict(episodes=[str(ep)],format="pal",duration=5,fullTrack=False),sc,out,log=lambda m:None)
+        assert (out/"cover.png").is_file()
+        # USB HD: episodes copied as they are, menus as pictures, menu.json the player reads.
+        import json
+        out=d/"usbhd";out.mkdir();sc=screens_for(png);sc[0]["cover"]=str(png)
+        dest=engine.export_usbhd(dict(title="Dragon Ball: Super",episodes=[str(ep),str(mkv)],music=str(music),motion=str(motion),highlight="#ffd62d"),sc,out,log=lambda m:None)
+        assert dest.name=="Dragon Ball_ Super", dest
+        m=json.loads((dest/"menu.json").read_text(encoding="utf-8"))
+        assert m["format"]=="usbhd" and m["title"]=="Dragon Ball: Super" and len(m["pages"])==2
+        assert m["episodes"]==["episodes/01_episode.mp4","episodes/02_anime.mkv"], m["episodes"]
+        assert (dest/m["episodes"][1]).stat().st_size==mkv.stat().st_size, "copied byte for byte"
+        assert (dest/m["music"]).is_file() and (dest/m["motion"]).is_file() and (dest/"cover.png").is_file()
+        assert m["pages"][0]["buttons"][0]["action"]=="all" and (dest/m["pages"][1]["image"]).is_file()
+        try:
+            engine.export_usbhd(dict(title="Dragon Ball: Super",episodes=[str(ep)]),sc,out,log=lambda m:None)
+            raise AssertionError("existing folder was overwritten")
+        except ValueError:
+            pass
+        engine.export_usbhd(dict(title="Dragon Ball: Super",episodes=[str(ep)]),sc,out,replace=True,log=lambda m:None)
+        assert len(list(out.glob("Dragon Ball_ Super.backup-*")))==1
+        print("USB HD passed")
 if __name__=="__main__":main()

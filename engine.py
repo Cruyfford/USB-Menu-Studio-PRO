@@ -373,6 +373,88 @@ def export(project, screens, out, custom="", replace=False, log=print, progress=
                 raise
             (out/"AUDIO_TS").mkdir(exist_ok=True)
             (out/"USBMenuStudio.project.json").write_text(json.dumps(project,ensure_ascii=False,indent=2),encoding="utf-8")
+            # Picture of the main menu for players' libraries (DiscPlayer-TV shows it as the folder's cover).
+            cover=screens[0].get("cover") if screens else None
+            if cover and Path(cover).is_file():shutil.copyfile(cover,out/"cover.png")
         finally:
             if stage.exists():shutil.rmtree(stage)
         log("Finished: "+str(dest))
+
+
+USBHD_FORMAT="usbhd"
+def safe_name(s):
+    return re.sub(r'[\\/:*?"<>|]+',"_",s or "").strip(" .") or "USB HD"
+
+def export_usbhd(project, screens, out, replace=False, log=print, progress=None):
+    """USB HD: the episodes copied as they are (original quality, no DVD conversion) with the designed menu
+    as pictures + button positions in menu.json. DiscPlayer-TV opens it with music, motion and remote navigation.
+
+    <out>/<title>/cover.png, menu.json, episodes/NN_name.ext, menus/pageN.png, media/(music|motion|intro).ext
+    """
+    CANCEL.clear()
+    eps=project["episodes"]
+    if not eps or not screens:raise ValueError("Add episodes and at least one menu")
+    out=Path(out).resolve() if out else None
+    if not out or not out.is_dir():raise ValueError("Choose an existing USB folder")
+    missing=[x for x in eps if not Path(x).is_file()]
+    if missing:raise ValueError("These files were not found:\n"+"\n".join(missing[:15]))
+    extras={k:project.get(k,"") for k in ("music","motion","intro")}
+    extras={k:v for k,v in extras.items() if v and Path(v).is_file()}
+    need=sum(Path(x).stat().st_size for x in eps)+sum(Path(v).stat().st_size for v in extras.values())+20*1024**2
+    fo=free_bytes(out)
+    if fo is not None and fo<need:raise ValueError(f"Not enough free space on USB: need about {gb(need)}, free {gb(fo)}")
+    dest=out/safe_name(project.get("title"))
+    if dest.exists() and any(dest.iterdir()) and not replace:
+        raise ValueError(f"Folder exists: {dest}\nEnable backup to replace it, or change the disc title")
+    stage=out/(".USBHD-"+str(time.time_ns()))
+    total=len(eps)+len(extras)+2;step=0
+    def advance(msg):
+        nonlocal step
+        if CANCEL.is_set():raise Cancelled("Cancelled")
+        step+=1;log(msg)
+        if progress:progress(step,total)
+    def copy(src,dst):
+        # Chunked copy so Cancel works on big films.
+        with open(src,"rb") as a,open(dst,"wb") as b:
+            while True:
+                if CANCEL.is_set():raise Cancelled("Cancelled")
+                buf=a.read(8*1024*1024)
+                if not buf:break
+                b.write(buf)
+        shutil.copystat(src,dst)
+    try:
+        for d in ("episodes","menus","media"):(stage/d).mkdir(parents=True,exist_ok=True)
+        files=[]
+        for k,src in enumerate(eps,1):
+            name=f"{k:02d}_{Path(src).name}"
+            advance(f"Copying episode {k}/{len(eps)}: {Path(src).name}")
+            copy(src,stage/"episodes"/name);files.append("episodes/"+name)
+        media={}
+        for key,src in extras.items():
+            advance(f"Copying {key}: {Path(src).name}")
+            name=key+Path(src).suffix.lower();copy(src,stage/"media"/name);media[key]="media/"+name
+        advance("Writing menus")
+        pages=[]
+        for i,sc in enumerate(screens):
+            shutil.copyfile(sc["png"],stage/"menus"/f"page{i}.png")
+            bs=[dict(x=b["x"],y=b["y"],w=b["w"],h=b["h"],action=b["action"],label=b.get("label",""),
+                     shape=b.get("shape","rect"),radius=b.get("radius",0)) for b in sc["buttons"]]
+            pages.append(dict(image=f"menus/page{i}.png",buttons=bs))
+        cover=screens[0].get("cover") or screens[0]["png"]
+        shutil.copyfile(cover,stage/"cover.png")
+        menu=dict(format=USBHD_FORMAT,version=1,title=project.get("title",""),width=960,height=540,
+                  bg=project.get("bg","#000000"),highlight=project.get("highlight","#ffd62d"),pressed=project.get("pressed","#ff641e"),
+                  repeat=bool(project.get("repeat",True)),episodes=files,pages=pages,**media)
+        (stage/"menu.json").write_text(json.dumps(menu,ensure_ascii=False,indent=2),encoding="utf-8")
+        advance("Finishing")
+        backup=None
+        if dest.exists():
+            backup=out/(dest.name+".backup-"+str(time.time_ns()));dest.rename(backup)
+        try:stage.rename(dest)
+        except Exception:
+            if backup:backup.rename(dest)
+            raise
+    finally:
+        if stage.exists():shutil.rmtree(stage,ignore_errors=True)
+    log("Finished: "+str(dest))
+    return dest
