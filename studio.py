@@ -172,8 +172,10 @@ def draw(q,p,i,selected=-1,frame=None,exporting=False,phase=None):
         a.setAlpha(45);q.setPen(QPen(a,12))
         for x in range(-500,1200,110):q.drawLine(x,540,x+400,0)
         if p["background"]:draw_cover(q,QImage(p["background"]),full)
-    q.setPen(color(p["text"]));q.setFont(QFont(p["font"],36,QFont.Weight.Bold))
-    q.drawText(QRectF(65,24,830,72),Qt.AlignmentFlag.AlignVCenter,p["title"] if i==0 else page_name(p,i))
+    # Episode page names are editor navigation labels, not part of the authored menu.
+    if i==0 or i>epages(p):
+        q.setPen(color(p["text"]));q.setFont(QFont(p["font"],36,QFont.Weight.Bold))
+        q.drawText(QRectF(65,24,830,72),Qt.AlignmentFlag.AlignVCenter,p["title"] if i==0 else page_name(p,i))
     for j,b in enumerate(buttons(p,i)):
         r=rect(b);st=b.get("style") or p["style"];a=color(p["accent"]);fg=color(p["text"])
         q.setPen(Qt.PenStyle.NoPen)
@@ -1180,6 +1182,14 @@ if __name__=="__main__":
             w.p["effect"]="glow";w.p["button_sound"]=True;w.sync();assert w.effect.currentData()=="glow"
             w.p["episode_names"]["a.mp4"]="Test title";assert META.natural_key("ep2.mp4")<META.natural_key("ep10.mp4")
             assert w.render(0).width()==960
+            # Transparent export must not contain the automatic Episodes heading.
+            heading_test=fresh();heading_test["motion"]="test.mp4";heading_test["episodes"]=["ep%d.mp4"%i for i in range(9)]
+            heading_test["layouts"]={"1":[],"2":[],"0":[]}
+            for page_index in (1,2):
+                heading_image=QImage(960,540,QImage.Format.Format_ARGB32);heading_image.fill(Qt.GlobalColor.transparent)
+                heading_painter=QPainter(heading_image);draw(heading_painter,heading_test,page_index,exporting=True);heading_painter.end()
+                assert all(heading_image.pixelColor(x,y).alpha()==0 for y in range(24,96) for x in range(65,895)), "Automatic episode heading must not render"
+            assert page_name(heading_test,1)=="Episodes 1"
             b=w.current();old_rect=rect(b);_,_,base_text=button_text_layout(w.p,b)
             w.edit("text_size",42);w.edit("text_x",19);w.edit("text_y",-8)
             _,font,offset_rect=button_text_layout(w.p,b)
